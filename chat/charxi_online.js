@@ -1209,6 +1209,17 @@ $("newGist").addEventListener("keydown",e=>{if(e.key==="Enter")$("addRoleBtn").c
 $("tabRoles").onclick=()=>setSidebarTab("roles");
 $("tabPersonas").onclick=()=>setSidebarTab("personas");
 $("newPersonaBtn").onclick=()=>{window.open("persona_maker.html","_blank");};
-$("newStoryBtn").onclick=()=>{window.open("story_creator.html","_blank");};
+let storyCreatorWindow=null;
+function openStoryCreator(){storyCreatorWindow=window.open("story_creator.html","_blank");}
+window.addEventListener("message",event=>{
+  if(event.source!==storyCreatorWindow||(location.protocol!=="file:"&&event.origin!==location.origin)||!event.data||event.data.type!=="gochat-story-config-request")return;
+  const targetOrigin=location.protocol==="file:"?"*":event.origin;
+  const apiKey=($("apiKey").value||state.apiKey||"").trim();
+  const model=($("modelSelect").value||state.model||"").trim();
+  event.source.postMessage({type:"gochat-story-config",apiKey,model},targetOrigin);
+});
+$("newStoryBtn").onclick=openStoryCreator;
+const storyCreatorLink=$("storyCreatorLink");
+if(storyCreatorLink)storyCreatorLink.addEventListener("click",event=>{event.preventDefault();openStoryCreator();});
 window.addEventListener("resize",()=>{if(window.innerWidth>760)closeSidebar();});
 boot();

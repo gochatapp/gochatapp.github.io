@@ -1,704 +1,516 @@
-/* story_creator.js - Story Creator page logic for story_creator.html.
-   Standalone (does not load charxi_online.js): storage keys + chat model
-   are read from the same localStorage entries the chat page uses. */
+/* story_creator.js - Story Creator for Character.XI.
+ *
+ * Builds a story in the browser and publishes it as a public GitHub Gist in the
+ * GOCHATAPP convention (GOCHATAPPSTORYTAG_<story>.md, character_<name>.txt,
+ * <name>_thumb.md, storyelement_<name>.txt, thumb.md). Nothing is kept in
+ * localStorage: the page holds the story in memory, the backend uploads new
+ * images to ImgBB and writes the gist. */
 
 "use strict";
 
-/* ================= AI Enhance ================= */
-let scUndoSnapshot = null;
-let scEnhancing = false;
-
-async function scCallChat(system, user) {
-  const cfg = scChatConfig();
-  if (!cfg.apiKey || !cfg.model) {
-    throw new Error("No chat API key/model saved. Finish Setup in Chat first.");
-  }
-  const res = await fetch(SC_OR + "/chat/completions", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + cfg.apiKey,
-      "Content-Type": "application/json",
-      "HTTP-Referer": location.href,
-      "X-Title": "GoChat"
-    },
-    body: JSON.stringify({
-      model: cfg.model,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user }
-      ],
-      max_tokens: 1200
-    })
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error("HTTP " + res.status + (body ? " " + body.slice(0, 220) : ""));
-  }
-  const json = await res.json();
-  const text = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
-  if (!text || !String(text).trim()) throw new Error("Empty reply from model.");
-  return String(text).trim();
-}
-
-async function scAiEnhance(contextLabel, btn) {
-  if (scEnhancing) return;
-
-  const isCharacter = contextLabel === "Character";
-  const descriptionField = document.getElementById(isCharacter ? "charDesc" : "elemDesc");
-  const nameField = document.getElementById(isCharacter ? "charName" : "elemName");
-  const targetDesc = descriptionField.value;
-  const targetName = nameField.value || (isCharacter ? "Unnamed Character" : "Unnamed Element");
-
-  const copyBtn = isCharacter
-    ? document.getElementById("copyCharPromptBtn")
-    : document.getElementById("copyElemPromptBtn");
-  const imagePromptField = document.getElementById(isCharacter ? "charImagePrompt" : "elemImagePrompt");
-  if (copyBtn) copyBtn.disabled = true;
-  imagePromptField.value = "";
-
-  const originalDescription = targetDesc.trim();
-  if (!originalDescription) {
-    scMessage("Write a " + contextLabel.toLowerCase() + " description first, then AI Enhance.", "err");
-    return;
-  }
-
-  scEnhancing = true;
-  if (btn) { btn.disabled = true; btn.textContent = "Enhancing..."; }
-  scMessage("");
-
-  try {
-    const enhanced = await scCallChat(
-      "You write a " + contextLabel.toLowerCase() + " description for a story. Make things up to fill every field.\n" +
-      "Follow the structure below exactly: use its headings, fields, and order.\n" +
-      "Invent plausible details for every missing field so the " + contextLabel.toLowerCase() + " feels complete. Never leave a field blank and never write 'Not specified', 'Unknown', or similar filler.\n" +
-      "Keep it concise and directly usable. No preamble, no commentary.",
-      contextLabel + " name: " + targetName + "\n\n" +
-      "ORIGINAL DESCRIPTION:\n" + originalDescription
-    );
-
-    const imagePrompt = await scCallChat(
-      "You write a single detailed Perchance AI text-to-image prompt from a " + contextLabel.toLowerCase() + " description.\n" +
-      "Use only appearance/visual details that can reasonably be gleaned from the description; where details are missing, choose simple, neutral, attractive defaults.\n" +
-      "Always write a centered composition, drawn-anime style, square aspect ratio, clean background, soft lighting.\n" +
-      "One paragraph only. No preamble, no explanation, no quotes, no bullet points.",
-      contextLabel + " description:\n" + enhanced
-    );
-
-    imagePromptField.value = imagePrompt;
-    if (copyBtn) copyBtn.disabled = false;
-
-    scUndoSnapshot = {
-      storyDesc: document.getElementById("storyDesc").value,
-      charDesc: document.getElementById("charDesc").value,
-      elemDesc: document.getElementById("elemDesc").value
-    };
-
-    descriptionField.value = enhanced;
-
-    scMessage("AI Enhance complete. Review the description, then Save Story.", "ok");
-  } catch (e) {
-    scMessage("AI Enhance failed: " + e.message, "err");
-  } finally {
-    scEnhancing = false;
-    if (btn) { btn.disabled = false; btn.textContent = "🪄 AI Enhance"; }
-  }
-}
-
-function scUndoEnhance() {
-  if (!scUndoSnapshot) {
-    scMessage("Nothing to undo — run AI Enhance first.", "err");
-    return;
-  }
-  document.getElementById("storyDesc").value = scUndoSnapshot.storyDesc || "";
-  document.getElementById("charDesc").value = scUndoSnapshot.charDesc || "";
-  document.getElementById("elemDesc").value = scUndoSnapshot.elemDesc || "";
-  scUndoSnapshot = null;
-  scMessage("Undone — description restored to before AI Enhance.", "ok");
-}
-
-function scCopyCharPrompt() {
-  const promptField = document.getElementById("charImagePrompt");
-  const text = (promptField.value || "").trim();
-  if (!text) { scMessage("No character image prompt to copy — run AI Enhance on a character first.", "err"); return; }
-  navigator.clipboard.writeText(text).then(
-    () => scMessage("Character image prompt copied.", "ok"),
-    () => { promptField.select(); scMessage("Copy blocked — prompt selected, press Ctrl+C.", "err"); }
-  );
-}
-
-function scCopyElemPrompt() {
-  const promptField = document.getElementById("elemImagePrompt");
-  const text = (promptField.value || "").trim();
-  if (!text) { scMessage("No element image prompt to copy — run AI Enhance on a story element first.", "err"); return; }
-  navigator.clipboard.writeText(text).then(
-    () => scMessage("Element image prompt copied.", "ok"),
-    () => { promptField.select(); scMessage("Copy blocked — prompt selected, press Ctrl+C.", "err"); }
-  );
-}
-
-function scClearForm() {
-  const applyStorySel = document.getElementById("applyStorySel");
-  const applyCharSel = document.getElementById("applyCharSel");
-  const applyElemSel = document.getElementById("applyElemSel");
-  if (applyStorySel) applyStorySel.value = "";
-  if (applyCharSel) applyCharSel.value = "";
-  if (applyElemSel) applyElemSel.value = "";
-  sccharSel.value = "";
-  scelemSel.value = "";
-  scstoryName.value = "";
-  scstoryDesc.value = "";
-  sccharName.value = "";
-  sccharDesc.value = "";
-  scelemName.value = "";
-  scelemDesc.value = "";
-  scUndoSnapshot = null;
-  scSetStoryImageDataUrl("", "");
-  scSetCharImageDataUrl("", "");
-  scSetElemImageDataUrl("", "");
-  scSetAssignImageDataUrl("", "");
-  // Clear stored image prompts and disable their copy buttons.
-  sccharImagePrompt.value = "";
-  scelemImagePrompt.value = "";
-  const copyCharBtn = document.getElementById("copyCharPromptBtn");
-  const copyElemBtn = document.getElementById("copyElemPromptBtn");
-  if (copyCharBtn) copyCharBtn.disabled = true;
-  if (copyElemBtn) copyElemBtn.disabled = true;
-  scMessage("");
-  scRenderLists();
-}
-
-/* ================= storage + chat-model config ================= */
-const SC_LS = { stories: "gochat_stories", apiKey: "gochat_apiKey", model: "gochat_model" };
-const SC_OR = "https://openrouter.ai/api/v1";
 const SC_IMG_SIZE = 450;
+const SC_API = {
+  save: "/api/story/save",
+  gist: "/api/story/gist",
+  install: "/api/story/install",
+  imgbb: "/api/story/imgbb",
+  enhance: "/api/ai/enhance"
+};
 
 const sc$ = id => document.getElementById(id);
-function scLoadJSON(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch (e) { return fallback; }
-}
-function scSaveJSON(key, value) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-    return true;
-  } catch (e) {
-    console.warn("save failed (quota?)", e);
-    return false;
-  }
-}
-const scGetStories = () => {
-  const list = scLoadJSON(SC_LS.stories, []);
-  return Array.isArray(list) ? list : [];
+
+const scEl = {
+  storyName: sc$("storyName"),
+  storyDesc: sc$("storyDesc"),
+  llmServer: sc$("scLlmServer"),
+  llmModel: sc$("scLlmModel"),
+  llmFilter: sc$("scLlmModelFilter"),
+  llmFilterCount: sc$("scLlmFilterCount"),
+  storyImgPreview: sc$("storyImgPreview"),
+  storyImgMeta: sc$("storyImgMeta"),
+  gistBadge: sc$("gistBadge"),
+  gistLink: sc$("gistLink"),
+  enhanceStoryBtn: sc$("enhanceStoryBtn"),
+  undoEnhanceBtn: sc$("undoEnhanceBtn"),
+  charSel: sc$("charSel"),
+  charName: sc$("charName"),
+  charDesc: sc$("charDesc"),
+  charImgPreview: sc$("charImgPreview"),
+  charImgMeta: sc$("charImgMeta"),
+  charList: sc$("charList"),
+  charImagePrompt: sc$("charImagePrompt"),
+  copyCharPromptBtn: sc$("copyCharPromptBtn"),
+  addCharBtn: sc$("addCharBtn"),
+  removeCharBtn: sc$("removeCharBtn"),
+  enhanceCharBtn: sc$("enhanceCharBtn"),
+  elemSel: sc$("elemSel"),
+  elemName: sc$("elemName"),
+  elemDesc: sc$("elemDesc"),
+  elemImgPreview: sc$("elemImgPreview"),
+  elemImgMeta: sc$("elemImgMeta"),
+  elemList: sc$("elemList"),
+  elemImagePrompt: sc$("elemImagePrompt"),
+  copyElemPromptBtn: sc$("copyElemPromptBtn"),
+  addElemBtn: sc$("addElemBtn"),
+  removeElemBtn: sc$("removeElemBtn"),
+  enhanceElemBtn: sc$("enhanceElemBtn"),
+  imageTargetSel: sc$("imageTargetSel"),
+  assignImgPreview: sc$("assignImgPreview"),
+  assignImgMeta: sc$("assignImgMeta"),
+  assignImageUpload: sc$("assignImageUpload"),
+  uploadAssignImageBtn: sc$("uploadAssignImageBtn"),
+  clearAssignImageBtn: sc$("clearAssignImageBtn"),
+  applyImageBtn: sc$("applyImageBtn"),
+  gistInput: sc$("gistInput"),
+  loadGistBtn: sc$("loadGistBtn"),
+  saveStoryBtn: sc$("saveStoryBtn"),
+  installStoryBtn: sc$("installStoryBtn"),
+  clearBtn: sc$("clearBtn"),
+  makerMsg: sc$("makerMsg")
 };
-const scSaveStories = list => scSaveJSON(SC_LS.stories, list);
-const scChatConfig = () => ({
-  apiKey: (localStorage.getItem(SC_LS.apiKey) || "").trim(),
-  model: (localStorage.getItem(SC_LS.model) || "").trim()
-});
 
-/* ================= messaging ================= */
+/* The story being edited. Characters/elements have no ids: the selects use the
+ * array index, which is enough for a form that is published as a whole. */
+const scStory = {
+  gistId: "",
+  gistUrl: "",
+  name: "",
+  description: "",
+  image: { url: "", meta: "" },
+  characters: [],
+  storyElements: []
+};
+
+let scEditChar = -1;
+let scEditElem = -1;
+let scAssign = { url: "", meta: "" };
+let scUndoSnapshot = null;
+let scBusy = false;
+
+/* LLM configuration (server/model picker), mirroring role_maker.html. */
+const SC_LLM_STORE = "storyCreatorLlm";
+const SC_LLM_FALLBACK = [{ name: "main-162", url: "http://192.168.1.162:8080",
+                           model: "supergemma4-26b-uncensored-fast-v2-Q4_K_M" }];
+let scLlmServers = [];
+let scLlmModels = [];
+let scLlmAllModels = [];
+let scLlmLive = false;
+
+/* ================= messaging / previews ================= */
 function scMessage(text, cls) {
-  const msg = sc$("makerMsg");
-  if (!msg) return;
-  msg.textContent = text || "";
-  msg.className = cls || "";
+  if (!scEl.makerMsg) return;
+  scEl.makerMsg.textContent = text || "";
+  scEl.makerMsg.className = cls || "";
 }
 
-/* ================= story loading / saving ================= */
-function scRefreshStorySelects(selectedStoryId) {
-  const stories = scGetStories();
-  const applyStorySel = document.getElementById("applyStorySel");
-  if (applyStorySel) {
-    applyStorySel.innerHTML = "";
-    const blank = document.createElement("option");
-    blank.value = "";
-    blank.textContent = "Select a saved story...";
-    applyStorySel.appendChild(blank);
-    stories.forEach(s => {
-      const opt = document.createElement("option");
-      opt.value = String(s.id || "");
-      opt.textContent = s.name || "Unnamed";
-      applyStorySel.appendChild(opt);
-    });
-    applyStorySel.value = selectedStoryId || "";
+function scNormalizeImage(image) {
+  if (!image) return { url: "", meta: "" };
+  if (typeof image === "string") return { url: image, meta: "" };
+  return {
+    url: image.url || image.data_url || "",
+    meta: image.meta || ""
+  };
+}
+
+function scShowImage(imgEl, metaEl, image) {
+  const normal = scNormalizeImage(image);
+  if (normal.url) {
+    imgEl.src = normal.url;
+    imgEl.classList.add("show");
+    if (metaEl) metaEl.textContent = normal.meta || "";
+  } else {
+    imgEl.removeAttribute("src");
+    imgEl.classList.remove("show");
+    if (metaEl) metaEl.textContent = "";
   }
 }
 
-function scRefreshCharSelects(story, selectedCharId) {
-  const charSel = sccharSel;
-  const applyCharSel = scapplyCharSel;
-  if (!charSel || !applyCharSel) return;
-  const characters = story?.characters || [];
-  charSel.innerHTML = "";
-  applyCharSel.innerHTML = "";
+function scSetBusy(busy) {
+  scBusy = !!busy;
+  [scEl.saveStoryBtn, scEl.loadGistBtn, scEl.enhanceStoryBtn,
+   scEl.addCharBtn, scEl.removeCharBtn, scEl.enhanceCharBtn,
+   scEl.addElemBtn, scEl.removeElemBtn, scEl.enhanceElemBtn,
+   scEl.applyImageBtn, scEl.uploadAssignImageBtn, scEl.clearBtn,
+   scEl.llmServer, scEl.llmModel, scEl.llmFilter].forEach(btn => {
+    if (btn) btn.disabled = scBusy;
+  });
+  if (scEl.installStoryBtn) scEl.installStoryBtn.disabled = scBusy || !scStory.gistId;
+}
+
+/* ================= form <-> story ================= */
+function scSyncForm() {
+  scStory.name = (scEl.storyName.value || "").trim();
+  scStory.description = (scEl.storyDesc.value || "").trim();
+}
+
+function scUpdateGistBadge() {
+  if (scStory.gistId) {
+    scEl.gistBadge.textContent = "Gist " + scStory.gistId.slice(0, 10) + "...";
+    scEl.gistBadge.classList.add("live");
+  } else {
+    scEl.gistBadge.textContent = "Not published";
+    scEl.gistBadge.classList.remove("live");
+  }
+  if (scStory.gistUrl) {
+    scEl.gistLink.href = scStory.gistUrl;
+    scEl.gistLink.textContent = "Open gist: " + scStory.gistUrl;
+    scEl.gistLink.hidden = false;
+  } else {
+    scEl.gistLink.removeAttribute("href");
+    scEl.gistLink.textContent = "";
+    scEl.gistLink.hidden = true;
+  }
+  if (scEl.installStoryBtn) scEl.installStoryBtn.disabled = scBusy || !scStory.gistId;
+}
+
+function scLoadStoryIntoForm() {
+  scEl.storyName.value = scStory.name || "";
+  scEl.storyDesc.value = scStory.description || "";
+  scShowImage(scEl.storyImgPreview, scEl.storyImgMeta, scStory.image);
+  scRefreshCharSelects();
+  scRefreshElemSelects();
+  scRefreshImageTargetSelect();
+  scRenderLists();
+  scUpdateGistBadge();
+}
+
+function scRefreshCharSelects() {
+  const sel = scEl.charSel;
+  sel.innerHTML = "";
   const blank = document.createElement("option");
   blank.value = "";
   blank.textContent = "Select or create a character...";
-  charSel.appendChild(blank);
-  const blank2 = document.createElement("option");
-  blank2.value = "";
-  blank2.textContent = "Select a character...";
-  applyCharSel.appendChild(blank2);
-  characters.forEach(c => {
+  sel.appendChild(blank);
+  scStory.characters.forEach((char, index) => {
     const opt = document.createElement("option");
-    opt.value = String(c.id || "");
-    opt.textContent = c.name || "Unnamed";
-    charSel.appendChild(opt.cloneNode(true));
-    applyCharSel.appendChild(opt);
+    opt.value = String(index);
+    opt.textContent = char.name || "Unnamed";
+    sel.appendChild(opt);
   });
-  charSel.value = selectedCharId || "";
-  applyCharSel.value = selectedCharId || "";
+  sel.value = scEditChar >= 0 && scEditChar < scStory.characters.length
+    ? String(scEditChar) : "";
 }
 
-function scRefreshElemSelects(story, selectedElemId) {
-  const elemSel = scelemSel;
-  const applyElemSel = scapplyElemSel;
-  if (!elemSel || !applyElemSel) return;
-  const elements = story?.storyElements || [];
-  elemSel.innerHTML = "";
-  applyElemSel.innerHTML = "";
+function scRefreshElemSelects() {
+  const sel = scEl.elemSel;
+  sel.innerHTML = "";
   const blank = document.createElement("option");
   blank.value = "";
   blank.textContent = "Select or create a story element...";
-  elemSel.appendChild(blank);
-  const blank2 = document.createElement("option");
-  blank2.value = "";
-  blank2.textContent = "Select an element...";
-  applyElemSel.appendChild(blank2);
-  elements.forEach(e => {
+  sel.appendChild(blank);
+  scStory.storyElements.forEach((elem, index) => {
     const opt = document.createElement("option");
-    opt.value = String(e.id || "");
-    opt.textContent = e.name || "Unnamed";
-    elemSel.appendChild(opt.cloneNode(true));
-    applyElemSel.appendChild(opt);
+    opt.value = String(index);
+    opt.textContent = elem.name || "Unnamed";
+    sel.appendChild(opt);
   });
-  elemSel.value = selectedElemId || "";
-  applyElemSel.value = selectedElemId || "";
+  sel.value = scEditElem >= 0 && scEditElem < scStory.storyElements.length
+    ? String(scEditElem) : "";
 }
 
-function scRefreshImageTargetSelect(story) {
-  const sel = scimageTargetSel;
-  if (!sel) return;
-  // Preserve the first option (Story) and optgroups
-  const storyOpt = sel.querySelector('option[value="story"]');
-  const charGroup = sel.querySelector('optgroup[label="Characters"]');
-  const elemGroup = sel.querySelector('optgroup[label="Story Elements"]');
+function scTargetOption(value, label) {
+  const opt = document.createElement("option");
+  opt.value = value;
+  opt.textContent = label || "Unnamed";
+  return opt;
+}
+
+function scRefreshImageTargetSelect() {
+  const sel = scEl.imageTargetSel;
+  const previous = sel.value;
   sel.innerHTML = "";
-  if (storyOpt) sel.appendChild(storyOpt);
-  if (charGroup) sel.appendChild(charGroup);
-  if (elemGroup) sel.appendChild(elemGroup);
-  if (!story) return;
-  if (story.characters?.length) {
-    story.characters.forEach(c => {
-      const opt = document.createElement("option");
-      opt.value = "char:" + c.id;
-      opt.textContent = "👤 " + (c.name || "Unnamed");
-      charGroup.appendChild(opt);
-    });
-  }
-  if (story.storyElements?.length) {
-    story.storyElements.forEach(e => {
-      const opt = document.createElement("option");
-      opt.value = "elem:" + e.id;
-      opt.textContent = "🏷️ " + (e.name || "Unnamed");
-      elemGroup.appendChild(opt);
-    });
-  }
+  sel.appendChild(scTargetOption("story", "Story cover"));
+
+  const charGroup = document.createElement("optgroup");
+  charGroup.label = "Characters";
+  scStory.characters.forEach((char, index) => {
+    charGroup.appendChild(scTargetOption("c:" + index, char.name));
+  });
+  sel.appendChild(charGroup);
+
+  const elemGroup = document.createElement("optgroup");
+  elemGroup.label = "Story Elements";
+  scStory.storyElements.forEach((elem, index) => {
+    elemGroup.appendChild(scTargetOption("e:" + index, elem.name));
+  });
+  sel.appendChild(elemGroup);
+
+  const stillThere = previous && Array.from(sel.options).some(o => o.value === previous);
+  sel.value = stillThere ? previous : "story";
 }
 
-function scLoadStoryIntoForm(story) {
-  if (!story) return;
-  scstoryName.value = story.name || "";
-  scstoryDesc.value = story.description || "";
-  scSetStoryImageDataUrl(story.imageDataUrl || "", story.imageDesc || "");
-  scRefreshCharSelects(story, "");
-  scRefreshElemSelects(story, "");
-  scRefreshImageTargetSelect(story);
-  scRenderLists();
+function scChildRow(entry, index, onEdit, onDelete) {
+  const item = document.createElement("div");
+  item.className = "storyChildItem";
+
+  const img = document.createElement("img");
+  img.alt = "";
+  img.src = scNormalizeImage(entry.image).url ||
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3C/svg%3E";
+
+  const info = document.createElement("div");
+  info.className = "storyChildInfo";
+  const nameDiv = document.createElement("div");
+  nameDiv.className = "storyChildName";
+  nameDiv.textContent = entry.name || "Unnamed";
+  const descDiv = document.createElement("div");
+  descDiv.className = "storyChildDesc";
+  const text = entry.description || "No description";
+  descDiv.textContent = text.length > 60 ? text.slice(0, 60) + "..." : text;
+  info.appendChild(nameDiv);
+  info.appendChild(descDiv);
+
+  const actions = document.createElement("div");
+  actions.className = "storyChildActions";
+  const editBtn = document.createElement("button");
+  editBtn.type = "button";
+  editBtn.className = "btn ghost sm";
+  editBtn.textContent = "Edit";
+  editBtn.onclick = () => onEdit(index);
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "btn ghost sm danger";
+  delBtn.textContent = "Delete";
+  delBtn.onclick = () => onDelete(index);
+  actions.appendChild(editBtn);
+  actions.appendChild(delBtn);
+
+  item.appendChild(img);
+  item.appendChild(info);
+  item.appendChild(actions);
+  return item;
 }
 
-function scLoadCharIntoForm(story, char) {
-  if (!char) return;
-  sccharName.value = char.name || "";
-  sccharDesc.value = char.description || "";
-  scSetCharImageDataUrl(char.imageDataUrl || "", char.imageDesc || "");
-  sccharSel.value = char.id || "";
+function scRenderLists() {
+  const charList = scEl.charList;
+  const elemList = scEl.elemList;
+  if (!charList || !elemList) return;
+
+  charList.innerHTML = "";
+  scStory.characters.forEach((char, index) => {
+    charList.appendChild(scChildRow(char, index, scSelectCharacter, scDeleteCharacter));
+  });
+
+  elemList.innerHTML = "";
+  scStory.storyElements.forEach((elem, index) => {
+    elemList.appendChild(scChildRow(elem, index, scSelectElement, scDeleteElement));
+  });
 }
 
-function scLoadElemIntoForm(story, elem) {
-  if (!elem) return;
-  scelemName.value = elem.name || "";
-  scelemDesc.value = elem.description || "";
-  scSetElemImageDataUrl(elem.imageDataUrl || "", elem.imageDesc || "");
-  scelemSel.value = elem.id || "";
+/* ================= characters ================= */
+function scClearCharForm() {
+  scEl.charName.value = "";
+  scEl.charDesc.value = "";
+  scEl.charImagePrompt.value = "";
+  scEl.copyCharPromptBtn.disabled = true;
+  scShowImage(scEl.charImgPreview, scEl.charImgMeta, null);
 }
 
-function scSaveStory() {
-  const name = (scstoryName.value || "").trim();
-  const description = (scstoryDesc.value || "").trim();
-  if (!name) { scMessage("Enter a story name first.", "err"); scstoryName.focus(); return null; }
-
-  const stories = scGetStories();
-  const storyId = scapplyStorySel && scapplyStorySel.value;
-  let story = storyId ? stories.find(s => String(s.id) === String(storyId)) : null;
-  const now = Date.now();
-
-  if (story) {
-    story.name = name;
-    story.description = description;
-    story.imageDataUrl = scStoryImageDataUrl || story.imageDataUrl || "";
-    story.imageDesc = scStoryImageMeta || story.imageDesc || "";
-    story.updatedAt = now;
-  } else {
-    const newId = "story_" + now + "_" + Math.random().toString(36).slice(2, 8);
-    story = {
-      id: newId,
-      name,
-      description,
-      imageDataUrl: scStoryImageDataUrl || "",
-      imageDesc: scStoryImageMeta || "",
-      characters: [],
-      storyElements: [],
-      updatedAt: now
-    };
-    stories.push(story);
+function scSelectCharacter(index) {
+  if (index < 0 || index >= scStory.characters.length) {
+    scEditChar = -1;
+    scEl.charSel.value = "";
+    return;
   }
-
-  if (!scSaveStories(stories)) {
-    scMessage("Could not save: browser storage is full (image too large?). Try a smaller image.", "err");
-    return null;
-  }
-
-  scRefreshStorySelects(story.id);
-  scapplyStorySel.value = story.id;
-  scLoadStoryIntoForm(story);
-  scMessage("Saved story: " + name, "ok");
-  return story;
+  scEditChar = index;
+  const char = scStory.characters[index];
+  scEl.charName.value = char.name || "";
+  scEl.charDesc.value = char.description || "";
+  scShowImage(scEl.charImgPreview, scEl.charImgMeta, char.image);
+  scEl.charImagePrompt.value = "";
+  scEl.copyCharPromptBtn.disabled = true;
+  scEl.charSel.value = String(index);
 }
 
-function scAddCharacter() {
-  const storyId = scapplyStorySel?.value;
-  if (!storyId) { scMessage("Select or save a story first.", "err"); return; }
-  const name = (sccharName.value || "").trim();
-  const description = (sccharDesc.value || "").trim();
-  if (!name) { scMessage("Enter a character name first.", "err"); sccharName.focus(); return; }
-
-  const stories = scGetStories();
-  const story = stories.find(s => String(s.id) === String(storyId));
-  if (!story) { scMessage("Story not found.", "err"); return; }
-
-  const charId = sccharSel?.value;
-  let char = charId ? story.characters.find(c => String(c.id) === String(charId)) : null;
-  const now = Date.now();
-
-  if (char) {
-    char.name = name;
-    char.description = description;
-    char.imageDataUrl = scCharImageDataUrl || char.imageDataUrl || "";
-    char.imageDesc = scCharImageMeta || char.imageDesc || "";
-  } else {
-    char = {
-      id: "char_" + now + "_" + Math.random().toString(36).slice(2, 8),
-      name,
-      description,
-      imageDataUrl: scCharImageDataUrl || "",
-      imageDesc: scCharImageMeta || ""
-    };
-    story.characters.push(char);
+function scSaveCharacter() {
+  const name = (scEl.charName.value || "").trim();
+  const description = (scEl.charDesc.value || "").trim();
+  if (!name) {
+    scMessage("Enter a character name first.", "err");
+    scEl.charName.focus();
+    return;
   }
-
-  if (!scSaveStories(stories)) {
-    scMessage("Could not save: browser storage is full.", "err");
+  if (!description) {
+    scMessage("Enter a character description first.", "err");
+    scEl.charDesc.focus();
     return;
   }
 
-  scRefreshCharSelects(story, char.id);
-  scRefreshImageTargetSelect(story);
-  scLoadCharIntoForm(story, char);
+  const isEdit = scEditChar >= 0 && scEditChar < scStory.characters.length;
+  const existing = isEdit ? scStory.characters[scEditChar] : null;
+  const entry = {
+    name: name,
+    description: description,
+    image: scNormalizeImage(existing && existing.image)
+  };
+  if (isEdit) {
+    scStory.characters[scEditChar] = entry;
+  } else {
+    scStory.characters.push(entry);
+    scEditChar = scStory.characters.length - 1;
+  }
+
+  scSyncForm();
+  scRefreshCharSelects();
+  scRefreshImageTargetSelect();
   scRenderLists();
-  scMessage("Saved character: " + name, "ok");
+  scShowImage(scEl.charImgPreview, scEl.charImgMeta, entry.image);
+  scMessage((isEdit ? "Updated character: " : "Added character: ") + name, "ok");
 }
 
-function scRemoveCharacter() {
-  const storyId = scapplyStorySel?.value;
-  const charId = sccharSel?.value;
-  if (!storyId || !charId) { scMessage("Select a character to remove.", "err"); return; }
+function scDeleteCharacter(index) {
+  const char = scStory.characters[index];
+  if (!char) return;
+  if (!confirm("Delete character '" + (char.name || "Unnamed") + "'?")) return;
 
-  const stories = scGetStories();
-  const story = stories.find(s => String(s.id) === String(storyId));
-  if (!story) { scMessage("Story not found.", "err"); return; }
-
-  story.characters = story.characters.filter(c => String(c.id) !== String(charId));
-  if (!scSaveStories(stories)) { scMessage("Save failed.", "err"); return; }
-
-  scRefreshCharSelects(story, "");
-  scRefreshImageTargetSelect(story);
-  sccharName.value = "";
-  sccharDesc.value = "";
-  scSetCharImageDataUrl("", "");
+  scStory.characters.splice(index, 1);
+  if (scEditChar === index) {
+    scEditChar = -1;
+    scClearCharForm();
+  } else if (scEditChar > index) {
+    scEditChar -= 1;
+  }
+  scRefreshCharSelects();
+  scRefreshImageTargetSelect();
   scRenderLists();
   scMessage("Character removed.", "ok");
 }
 
-function scAddElement() {
-  const storyId = scapplyStorySel?.value;
-  if (!storyId) { scMessage("Select or save a story first.", "err"); return; }
-  const name = (scelemName.value || "").trim();
-  const description = (scelemDesc.value || "").trim();
-  if (!name) { scMessage("Enter an element name first.", "err"); scelemName.focus(); return; }
+/* ================= story elements ================= */
+function scClearElemForm() {
+  scEl.elemName.value = "";
+  scEl.elemDesc.value = "";
+  scEl.elemImagePrompt.value = "";
+  scEl.copyElemPromptBtn.disabled = true;
+  scShowImage(scEl.elemImgPreview, scEl.elemImgMeta, null);
+}
 
-  const stories = scGetStories();
-  const story = stories.find(s => String(s.id) === String(storyId));
-  if (!story) { scMessage("Story not found.", "err"); return; }
-
-  const elemId = scelemSel?.value;
-  let elem = elemId ? story.storyElements.find(e => String(e.id) === String(elemId)) : null;
-  const now = Date.now();
-
-  if (elem) {
-    elem.name = name;
-    elem.description = description;
-    elem.imageDataUrl = scElemImageDataUrl || elem.imageDataUrl || "";
-    elem.imageDesc = scElemImageMeta || elem.imageDesc || "";
-  } else {
-    elem = {
-      id: "elem_" + now + "_" + Math.random().toString(36).slice(2, 8),
-      name,
-      description,
-      imageDataUrl: scElemImageDataUrl || "",
-      imageDesc: scElemImageMeta || ""
-    };
-    story.storyElements.push(elem);
+function scSelectElement(index) {
+  if (index < 0 || index >= scStory.storyElements.length) {
+    scEditElem = -1;
+    scEl.elemSel.value = "";
+    return;
   }
+  scEditElem = index;
+  const elem = scStory.storyElements[index];
+  scEl.elemName.value = elem.name || "";
+  scEl.elemDesc.value = elem.description || "";
+  scShowImage(scEl.elemImgPreview, scEl.elemImgMeta, elem.image);
+  scEl.elemImagePrompt.value = "";
+  scEl.copyElemPromptBtn.disabled = true;
+  scEl.elemSel.value = String(index);
+}
 
-  if (!scSaveStories(stories)) {
-    scMessage("Could not save: browser storage is full.", "err");
+function scSaveElement() {
+  const name = (scEl.elemName.value || "").trim();
+  const description = (scEl.elemDesc.value || "").trim();
+  if (!name) {
+    scMessage("Enter an element name first.", "err");
+    scEl.elemName.focus();
+    return;
+  }
+  if (!description) {
+    scMessage("Enter an element description first.", "err");
+    scEl.elemDesc.focus();
     return;
   }
 
-  scRefreshElemSelects(story, elem.id);
-  scRefreshImageTargetSelect(story);
-  scLoadElemIntoForm(story, elem);
+  const isEdit = scEditElem >= 0 && scEditElem < scStory.storyElements.length;
+  const existing = isEdit ? scStory.storyElements[scEditElem] : null;
+  const entry = {
+    name: name,
+    description: description,
+    image: scNormalizeImage(existing && existing.image)
+  };
+  if (isEdit) {
+    scStory.storyElements[scEditElem] = entry;
+  } else {
+    scStory.storyElements.push(entry);
+    scEditElem = scStory.storyElements.length - 1;
+  }
+
+  scSyncForm();
+  scRefreshElemSelects();
+  scRefreshImageTargetSelect();
   scRenderLists();
-  scMessage("Saved element: " + name, "ok");
+  scShowImage(scEl.elemImgPreview, scEl.elemImgMeta, entry.image);
+  scMessage((isEdit ? "Updated element: " : "Added element: ") + name, "ok");
 }
 
-function scRemoveElement() {
-  const storyId = scapplyStorySel?.value;
-  const elemId = scelemSel?.value;
-  if (!storyId || !elemId) { scMessage("Select an element to remove.", "err"); return; }
+function scDeleteElement(index) {
+  const elem = scStory.storyElements[index];
+  if (!elem) return;
+  if (!confirm("Delete element '" + (elem.name || "Unnamed") + "'?")) return;
 
-  const stories = scGetStories();
-  const story = stories.find(s => String(s.id) === String(storyId));
-  if (!story) { scMessage("Story not found.", "err"); return; }
-
-  story.storyElements = story.storyElements.filter(e => String(e.id) !== String(elemId));
-  if (!scSaveStories(stories)) { scMessage("Save failed.", "err"); return; }
-
-  scRefreshElemSelects(story, "");
-  scRefreshImageTargetSelect(story);
-  scelemName.value = "";
-  scelemDesc.value = "";
-  scSetElemImageDataUrl("", "");
+  scStory.storyElements.splice(index, 1);
+  if (scEditElem === index) {
+    scEditElem = -1;
+    scClearElemForm();
+  } else if (scEditElem > index) {
+    scEditElem -= 1;
+  }
+  scRefreshElemSelects();
+  scRefreshImageTargetSelect();
   scRenderLists();
   scMessage("Element removed.", "ok");
 }
 
-function scApplyImageToTarget() {
-  const targetSel = scimageTargetSel;
-  if (!targetSel || !targetSel.value) { scMessage("Select a target first.", "err"); return; }
-  if (!scAssignImageDataUrl) { scMessage("No image to apply. Upload or paste an image first.", "err"); return; }
 
-  const stories = scGetStories();
-  const storyId = scapplyStorySel?.value;
-  if (!storyId) { scMessage("Select a story first.", "err"); return; }
-  const story = stories.find(s => String(s.id) === String(storyId));
-  if (!story) { scMessage("Story not found.", "err"); return; }
+/* ================= image assignment ================= */
+function scClearAssign() {
+  scAssign = { url: "", meta: "" };
+  scShowImage(scEl.assignImgPreview, scEl.assignImgMeta, null);
+  scMessage("");
+}
 
-  const val = targetSel.value;
-  if (val === "story") {
-    story.imageDataUrl = scAssignImageDataUrl;
-    story.imageDesc = scAssignImageMeta;
-    scSetStoryImageDataUrl(scAssignImageDataUrl, scAssignImageMeta);
-    scMessage("Image applied to story.", "ok");
-  } else if (val.startsWith("char:")) {
-    const charId = val.slice(5);
-    const char = story.characters.find(c => String(c.id) === String(charId));
-    if (char) {
-      char.imageDataUrl = scAssignImageDataUrl;
-      char.imageDesc = scAssignImageMeta;
-      scSetCharImageDataUrl(scAssignImageDataUrl, scAssignImageMeta);
-      scMessage("Image applied to character: " + char.name, "ok");
-    }
-  } else if (val.startsWith("elem:")) {
-    const elemId = val.slice(5);
-    const elem = story.storyElements.find(e => String(e.id) === String(elemId));
-    if (elem) {
-      elem.imageDataUrl = scAssignImageDataUrl;
-      elem.imageDesc = scAssignImageMeta;
-      scSetElemImageDataUrl(scAssignImageDataUrl, scAssignImageMeta);
-      scMessage("Image applied to element: " + elem.name, "ok");
-    }
+function scApplyToTarget() {
+  const value = scEl.imageTargetSel.value;
+  if (!value) {
+    scMessage("Select a target first.", "err");
+    return;
+  }
+  if (!scAssign.url) {
+    scMessage("Upload or paste an image first.", "err");
+    return;
   }
 
-  if (!scSaveStories(stories)) { scMessage("Save failed.", "err"); return; }
-  scSetAssignImageDataUrl("", "");
+  const image = { url: scAssign.url, meta: scAssign.meta };
+  if (value === "story") {
+    scStory.image = image;
+    scShowImage(scEl.storyImgPreview, scEl.storyImgMeta, image);
+    scMessage("Image applied to the story cover.", "ok");
+  } else if (value.startsWith("c:")) {
+    const index = Number(value.slice(2));
+    const char = scStory.characters[index];
+    if (!char) {
+      scMessage("That character no longer exists.", "err");
+      return;
+    }
+    char.image = image;
+    if (index === scEditChar) {
+      scShowImage(scEl.charImgPreview, scEl.charImgMeta, image);
+    }
+    scMessage("Image applied to character: " + (char.name || "Unnamed"), "ok");
+  } else if (value.startsWith("e:")) {
+    const index = Number(value.slice(2));
+    const elem = scStory.storyElements[index];
+    if (!elem) {
+      scMessage("That story element no longer exists.", "err");
+      return;
+    }
+    elem.image = image;
+    if (index === scEditElem) {
+      scShowImage(scEl.elemImgPreview, scEl.elemImgMeta, image);
+    }
+    scMessage("Image applied to element: " + (elem.name || "Unnamed"), "ok");
+  }
+
+  scAssign = { url: "", meta: "" };
+  scShowImage(scEl.assignImgPreview, scEl.assignImgMeta, null);
   scRenderLists();
 }
 
-function scRenderLists() {
-  const storyId = scapplyStorySel?.value;
-  const charList = sccharList;
-  const elemList = scelemList;
-  if (!charList || !elemList) return;
-
-  const stories = scGetStories();
-  const story = storyId ? stories.find(s => String(s.id) === String(storyId)) : null;
-
-  charList.innerHTML = "";
-  if (story?.characters?.length) {
-    story.characters.forEach(c => {
-      const item = document.createElement("div");
-      item.className = "storyChildItem";
-      const img = document.createElement("img");
-      img.src = c.imageDataUrl || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'/%3E";
-      img.alt = "";
-      const info = document.createElement("div");
-      info.className = "storyChildInfo";
-      const nameDiv = document.createElement("div");
-      nameDiv.className = "storyChildName";
-      nameDiv.textContent = c.name || "Unnamed";
-      const descDiv = document.createElement("div");
-      descDiv.className = "storyChildDesc";
-      descDiv.textContent = c.description ? c.description.slice(0, 60) + (c.description.length > 60 ? "..." : "") : "No description";
-      info.appendChild(nameDiv);
-      info.appendChild(descDiv);
-      const actions = document.createElement("div");
-      actions.className = "storyChildActions";
-      const editBtn = document.createElement("button");
-      editBtn.className = "btn ghost sm";
-      editBtn.textContent = "Edit";
-      editBtn.onclick = () => scLoadCharIntoForm(story, c);
-      const delBtn = document.createElement("button");
-      delBtn.className = "btn ghost sm danger";
-      delBtn.textContent = "Delete";
-      delBtn.onclick = () => {
-        if (confirm("Delete character '" + c.name + "'?")) {
-          story.characters = story.characters.filter(x => x.id !== c.id);
-          scSaveStories(stories);
-          scRenderLists();
-        }
-      };
-      actions.appendChild(editBtn);
-      actions.appendChild(delBtn);
-      item.appendChild(img);
-      item.appendChild(info);
-      item.appendChild(actions);
-      charList.appendChild(item);
-    });
-  }
-
-  elemList.innerHTML = "";
-  if (story?.storyElements?.length) {
-    story.storyElements.forEach(e => {
-      const item = document.createElement("div");
-      item.className = "storyChildItem";
-      const img = document.createElement("img");
-      img.src = e.imageDataUrl || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'/%3E";
-      img.alt = "";
-      const info = document.createElement("div");
-      info.className = "storyChildInfo";
-      const nameDiv = document.createElement("div");
-      nameDiv.className = "storyChildName";
-      nameDiv.textContent = e.name || "Unnamed";
-      const descDiv = document.createElement("div");
-      descDiv.className = "storyChildDesc";
-      descDiv.textContent = e.description ? e.description.slice(0, 60) + (e.description.length > 60 ? "..." : "") : "No description";
-      info.appendChild(nameDiv);
-      info.appendChild(descDiv);
-      const actions = document.createElement("div");
-      actions.className = "storyChildActions";
-      const editBtn = document.createElement("button");
-      editBtn.className = "btn ghost sm";
-      editBtn.textContent = "Edit";
-      editBtn.onclick = () => scLoadElemIntoForm(story, e);
-      const delBtn = document.createElement("button");
-      delBtn.className = "btn ghost sm danger";
-      delBtn.textContent = "Delete";
-      delBtn.onclick = () => {
-        if (confirm("Delete element '" + e.name + "'?")) {
-          story.storyElements = story.storyElements.filter(x => x.id !== e.id);
-          scSaveStories(stories);
-          scRenderLists();
-        }
-      };
-      actions.appendChild(editBtn);
-      actions.appendChild(delBtn);
-      item.appendChild(img);
-      item.appendChild(info);
-      item.appendChild(actions);
-      elemList.appendChild(item);
-    });
-  }
-}
-
-/* ================= image: paste / upload, always 450x450 ================= */
-let scStoryImageDataUrl = "";
-let scStoryImageMeta = "";
-let scCharImageDataUrl = "";
-let scCharImageMeta = "";
-let scElemImageDataUrl = "";
-let scElemImageMeta = "";
-let scAssignImageDataUrl = "";
-let scAssignImageMeta = "";
-
-function scSetStoryImageDataUrl(dataUrl, meta) {
-  scStoryImageDataUrl = dataUrl || "";
-  scStoryImageMeta = meta || "";
-  const img = scstoryImgPreview;
-  if (img) {
-    if (scStoryImageDataUrl) { img.src = scStoryImageDataUrl; img.classList.add("show"); }
-    else { img.removeAttribute("src"); img.classList.remove("show"); }
-  }
-  const metaEl = scstoryImgMeta;
-  if (metaEl) metaEl.textContent = scStoryImageDataUrl ? scStoryImageMeta : "";
-}
-function scSetCharImageDataUrl(dataUrl, meta) {
-  scCharImageDataUrl = dataUrl || "";
-  scCharImageMeta = meta || "";
-  const img = sccharImgPreview;
-  if (img) {
-    if (scCharImageDataUrl) { img.src = scCharImageDataUrl; img.classList.add("show"); }
-    else { img.removeAttribute("src"); img.classList.remove("show"); }
-  }
-  const metaEl = sccharImgMeta;
-  if (metaEl) metaEl.textContent = scCharImageDataUrl ? scCharImageMeta : "";
-}
-function scSetElemImageDataUrl(dataUrl, meta) {
-  scElemImageDataUrl = dataUrl || "";
-  scElemImageMeta = meta || "";
-  const img = scelemImgPreview;
-  if (img) {
-    if (scElemImageDataUrl) { img.src = scElemImageDataUrl; img.classList.add("show"); }
-    else { img.removeAttribute("src"); img.classList.remove("show"); }
-  }
-  const metaEl = scelemImgMeta;
-  if (metaEl) metaEl.textContent = scElemImageDataUrl ? scElemImageMeta : "";
-}
-function scSetAssignImageDataUrl(dataUrl, meta) {
-  scAssignImageDataUrl = dataUrl || "";
-  scAssignImageMeta = meta || "";
-  const img = scassignImgPreview;
-  if (img) {
-    if (scAssignImageDataUrl) { img.src = scAssignImageDataUrl; img.classList.add("show"); }
-    else { img.removeAttribute("src"); img.classList.remove("show"); }
-  }
-  const metaEl = scassignImgMeta;
-  if (metaEl) metaEl.textContent = scAssignImageDataUrl ? scAssignImageMeta : "";
-}
-
+/* ================= image upload / paste (always 450x450) ================= */
 function scFileToDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -718,9 +530,11 @@ function scLoadImage(dataUrl) {
 }
 
 function scResizeToSquare(image) {
-  const side = Math.min(image.naturalWidth || image.width, image.naturalHeight || image.height);
-  const sx = Math.max(0, ((image.naturalWidth || image.width) - side) / 2);
-  const sy = Math.max(0, ((image.naturalHeight || image.height) - side) / 2);
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
+  const side = Math.min(width, height);
+  const sx = Math.max(0, (width - side) / 2);
+  const sy = Math.max(0, (height - side) / 2);
   const canvas = document.createElement("canvas");
   canvas.width = SC_IMG_SIZE;
   canvas.height = SC_IMG_SIZE;
@@ -732,8 +546,14 @@ function scResizeToSquare(image) {
 async function scApplyImageBlob(blob, sourceLabel) {
   if (!blob) return;
   const type = blob.type || "";
-  if (type && type.indexOf("image/") !== 0) { scMessage("That is not an image file.", "err"); return; }
-  if (blob.size > 8 * 1024 * 1024) { scMessage("That image is over 8 MB - pick a smaller one.", "err"); return; }
+  if (type && type.indexOf("image/") !== 0) {
+    scMessage("That is not an image file.", "err");
+    return;
+  }
+  if (blob.size > 8 * 1024 * 1024) {
+    scMessage("That image is over 8 MB - pick a smaller one.", "err");
+    return;
+  }
   try {
     const dataUrl = await scFileToDataUrl(blob);
     const image = await scLoadImage(dataUrl);
@@ -741,152 +561,600 @@ async function scApplyImageBlob(blob, sourceLabel) {
     const out = canvas.toDataURL("image/jpeg", 0.85);
     const kb = Math.round((out.length * 3) / 4 / 1024);
     const meta = SC_IMG_SIZE + "x" + SC_IMG_SIZE + " - JPEG ~" + kb + " KB - " + sourceLabel;
-    scSetAssignImageDataUrl(out, meta);
-    scMessage("Image ready (" + SC_IMG_SIZE + "x" + SC_IMG_SIZE + "). Click Apply to assign to selected target.", "ok");
+    scAssign = { url: out, meta: meta };
+    scShowImage(scEl.assignImgPreview, scEl.assignImgMeta, scAssign);
+    scMessage("Image ready. Pick a target, then Apply to Selected.", "ok");
   } catch (e) {
     scMessage("Could not use that image: " + e.message, "err");
   }
 }
 
-async function scPasteImageFromClipboard() {
+/* ================= LLM configuration (mirrors role_maker.html) ================= */
+function scLlmChoice() {
+  return {
+    server: (scEl.llmServer && scEl.llmServer.value) || "",
+    model: (scEl.llmModel && scEl.llmModel.value) || ""
+  };
+}
+
+function scLlmLabel() {
+  const choice = scLlmChoice();
+  const srv = scLlmServers.find(s => s.url === choice.server) || {};
+  return (srv.name || choice.server || "?") + " / " + (choice.model || "?");
+}
+
+function scSavedLlm() {
+  try { return JSON.parse(localStorage.getItem(SC_LLM_STORE) || "{}"); } catch (e) { return {}; }
+}
+
+function scSaveLlm() {
+  try { localStorage.setItem(SC_LLM_STORE, JSON.stringify(scLlmChoice())); } catch (e) {}
+}
+
+async function scFetchJson(url, ms) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms || 6000);
   try {
-    const items = await navigator.clipboard.read();
-    for (const item of items) {
-      const imageType = (item.types || []).find(t => t.indexOf("image/") === 0);
-      if (imageType) {
-        const blob = await item.getType(imageType);
-        await scApplyImageBlob(blob, "pasted");
-        return;
-      }
-    }
-    scMessage("No image found on the clipboard. Copy an image first, or Upload Image instead.", "err");
-  } catch (e) {
-    scMessage("Clipboard read failed. Use Ctrl+V on this page or Upload Image instead.", "err");
+    return await fetch(url, { cache: "no-store", signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
   }
 }
+
+async function scLoadLlmServers() {
+  if (!scEl.llmServer) return;
+  const saved = scSavedLlm();
+  let data = null;
+  try {
+    const res = await scFetchJson("/api/servers", 6000);
+    if (res.ok) data = await res.json();
+  } catch (e) {}
+
+  scLlmServers = (data && Array.isArray(data.servers) ? data.servers : []).filter(s => s && s.url);
+  // Normalize "models" in case the backend sends one fallback string instead of a list.
+  const rawModels = data && data.models;
+  scLlmModels = Array.isArray(rawModels) ? rawModels : (rawModels ? [rawModels] : []);
+  if (!scLlmServers.length) {
+    scLlmServers = SC_LLM_FALLBACK.slice();
+    scLlmModels = [SC_LLM_FALLBACK[0].model];
+  }
+
+  scEl.llmServer.innerHTML = "";
+  scLlmServers.forEach(srv => {
+    const opt = document.createElement("option");
+    opt.value = srv.url;
+    opt.textContent = srv.name + " \u2192 " + srv.url;
+    scEl.llmServer.appendChild(opt);
+  });
+  const prefer = saved.server
+    || (scLlmServers.find(s => /ollama/i.test(s.name)) || {}).url
+    || (data && data.default_server)
+    || scLlmServers[0].url;
+  scEl.llmServer.value = prefer;
+  scEl.llmServer.onchange = () => { scSaveLlm(); scLoadLlmModels(); };
+  await scLoadLlmModels(saved.model);
+}
+
+async function scLoadLlmModels(forceModel) {
+  if (!scEl.llmModel) return;
+  const serverUrl = scEl.llmServer.value;
+  const srv = scLlmServers.find(s => s.url === serverUrl) || {};
+  let names = [];
+  let live = false;
+  scEl.llmModel.innerHTML = "";
+  const loading = document.createElement("option");
+  loading.value = "";
+  loading.textContent = "Loading models...";
+  scEl.llmModel.appendChild(loading);
+  try {
+    const res = await scFetchJson("/api/server_models?server=" + encodeURIComponent(srv.name || serverUrl), 8000);
+    if (res.ok) {
+      const data = await res.json();
+      names = Array.isArray(data.models) ? data.models : [];
+      live = !!data.live;
+    }
+  } catch (e) {}
+  if (!names.length) {
+    if (srv.model) names.push(srv.model);
+    scLlmModels.forEach(m => { if (!names.includes(m)) names.push(m); });
+  }
+  scLlmAllModels = names;
+  scLlmLive = live;
+  scApplyLlmFilter(names, live);
+  const saved = forceModel || scSavedLlm().model || "";
+  scEl.llmModel.value = (saved && names.includes(saved)) ? saved
+    : (srv.model && names.includes(srv.model)) ? srv.model
+    : names[0] || "";
+  scEl.llmModel.onchange = scSaveLlm;
+  scSaveLlm();
+}
+
+function scApplyLlmFilter(names, live) {
+  if (!scEl.llmModel) return;
+  const isLive = (typeof live === "boolean") ? live : scLlmLive;
+  const filter = ((scEl.llmFilter && scEl.llmFilter.value) || "").trim().toLowerCase();
+  scEl.llmModel.innerHTML = "";
+  let shown = 0;
+  names.forEach(m => {
+    if (!filter || m.toLowerCase().includes(filter)) {
+      const opt = document.createElement("option");
+      opt.value = m;
+      opt.textContent = m + (isLive ? "" : " (config)");
+      scEl.llmModel.appendChild(opt);
+      shown++;
+    }
+  });
+  if (scEl.llmFilterCount) {
+    scEl.llmFilterCount.textContent = filter ? (shown + " of " + names.length + " models") : "all models";
+  }
+  if (!scEl.llmModel.options.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "No models match filter";
+    scEl.llmModel.appendChild(opt);
+  }
+  if (scEl.llmFilter && !scEl.llmFilter.oninput) {
+    scEl.llmFilter.oninput = () => scApplyLlmFilter(scLlmAllModels.length ? scLlmAllModels : names, scLlmLive);
+  }
+}
+
+/* The enhance API matches the provider by name, so map the chosen server URL to it. */
+function scLlmProviderName() {
+  const choice = scLlmChoice();
+  const srv = scLlmServers.find(s => s.url === choice.server);
+  return (srv && srv.name) || "";
+}
+
+/* ================= AI Enhance (proxied through the backend) ================= */
+async function scCallAi(system, prompt) {
+  const payload = { system: system, prompt: prompt };
+  const provider = scLlmProviderName();
+  const choice = scLlmChoice();
+  if (provider) payload.provider = provider;
+  if (choice.model) payload.model = choice.model;
+  const res = await fetch(SC_API.enhance, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    throw new Error((data && data.error) || ("HTTP " + res.status));
+  }
+  const text = String(data.text || "").trim();
+  if (!text) throw new Error("The model returned an empty reply.");
+  return text;
+}
+
+function scEnhanceTargets(kind) {
+  if (kind === "character") {
+    return {
+      label: "character",
+      desc: scEl.charDesc,
+      name: scEl.charName,
+      promptField: scEl.charImagePrompt,
+      copyBtn: scEl.copyCharPromptBtn,
+      button: scEl.enhanceCharBtn
+    };
+  }
+  if (kind === "element") {
+    return {
+      label: "story element",
+      desc: scEl.elemDesc,
+      name: scEl.elemName,
+      promptField: scEl.elemImagePrompt,
+      copyBtn: scEl.copyElemPromptBtn,
+      button: scEl.enhanceElemBtn
+    };
+  }
+  return {
+    label: "story",
+    desc: scEl.storyDesc,
+    name: scEl.storyName,
+    promptField: null,
+    copyBtn: null,
+    button: scEl.enhanceStoryBtn
+  };
+}
+
+async function scEnhance(kind) {
+  if (scBusy) return;
+  const target = scEnhanceTargets(kind);
+  const original = (target.desc.value || "").trim();
+  if (!original) {
+    scMessage("Write a " + target.label + " description first, then AI Enhance.", "err");
+    target.desc.focus();
+    return;
+  }
+  const displayName = (target.name.value || "").trim() ||
+    ("Unnamed " + target.label);
+
+  const button = target.button;
+  const originalLabel = button ? button.textContent : "";
+  scUndoSnapshot = {
+    story: scEl.storyDesc.value,
+    character: scEl.charDesc.value,
+    element: scEl.elemDesc.value
+  };
+  if (target.promptField) target.promptField.value = "";
+  if (target.copyBtn) target.copyBtn.disabled = true;
+
+  scSetBusy(true);
+  if (button) button.textContent = "Enhancing...";
+  scMessage("Enhancing " + target.label + " (" + scLlmLabel() + ")...");
+
+  try {
+    const enhanced = await scCallAi(
+      "You write a " + target.label + " description for a story. Make things up to fill every field.\n" +
+      "Keep the structure of the original, use clear headings and fields, and expand thin sections.\n" +
+      "Invent plausible details for every missing field so the " + target.label + " feels complete. " +
+      "Never leave a field blank and never write 'Not specified', 'Unknown', or similar filler.\n" +
+      "Keep it concise and directly usable. No preamble, no commentary.",
+      target.label.charAt(0).toUpperCase() + target.label.slice(1) + " name: " + displayName +
+      "\n\nORIGINAL DESCRIPTION:\n" + original
+    );
+
+    let imagePrompt = "";
+    try {
+      imagePrompt = await scCallAi(
+        "You write a single detailed Perchance AI text-to-image prompt from a " +
+        target.label + " description.\n" +
+        "Use only appearance/visual details that can reasonably be gleaned from the description; " +
+        "where details are missing, choose simple, neutral, attractive defaults.\n" +
+        "Always write a centered composition, drawn-anime style, square aspect ratio, " +
+        "clean background, soft lighting.\n" +
+        "One paragraph only. No preamble, no explanation, no quotes, no bullet points.",
+        target.label.charAt(0).toUpperCase() + target.label.slice(1) +
+        " description:\n" + enhanced
+      );
+    } catch (promptError) {
+      imagePrompt = "";
+    }
+
+    if (target.promptField) target.promptField.value = imagePrompt;
+    if (target.copyBtn) target.copyBtn.disabled = !imagePrompt;
+    target.desc.value = enhanced;
+    scSyncForm();
+    scMessage("AI Enhance complete (" + scLlmLabel() + "). Review the description, then publish.", "ok");
+  } catch (e) {
+    scMessage("AI Enhance failed: " + e.message, "err");
+  } finally {
+    scSetBusy(false);
+    if (button) button.textContent = originalLabel || "AI Enhance";
+  }
+}
+
+function scUndoEnhance() {
+  if (!scUndoSnapshot) {
+    scMessage("Nothing to undo - run AI Enhance first.", "err");
+    return;
+  }
+  scEl.storyDesc.value = scUndoSnapshot.story || "";
+  scEl.charDesc.value = scUndoSnapshot.character || "";
+  scEl.elemDesc.value = scUndoSnapshot.element || "";
+  scUndoSnapshot = null;
+  scSyncForm();
+  scMessage("Undone - descriptions restored to before AI Enhance.", "ok");
+}
+
+function scCopyPrompt(field, okText, errText) {
+  const text = (field.value || "").trim();
+  if (!text) {
+    scMessage(errText, "err");
+    return;
+  }
+  navigator.clipboard.writeText(text).then(
+    () => scMessage(okText, "ok"),
+    () => {
+      field.hidden = false;
+      field.select();
+      scMessage("Copy blocked - the prompt is selected, press Ctrl+C.", "err");
+    }
+  );
+}
+
+
+/* ================= publish / load / install ================= */
+function scSyncOpenEditors() {
+  /* Publish what is currently typed: an edited entry is updated in place, and a
+   * completely new draft is added so nothing is silently dropped. */
+  const charName = (scEl.charName.value || "").trim();
+  const charDesc = (scEl.charDesc.value || "").trim();
+  if (charName && charDesc) {
+    if (scEditChar >= 0 && scStory.characters[scEditChar]) {
+      scStory.characters[scEditChar].name = charName;
+      scStory.characters[scEditChar].description = charDesc;
+    } else if (!scStory.characters.some(c => c.name === charName)) {
+      scStory.characters.push({
+        name: charName, description: charDesc, image: { url: "", meta: "" }
+      });
+    }
+  }
+
+  const elemName = (scEl.elemName.value || "").trim();
+  const elemDesc = (scEl.elemDesc.value || "").trim();
+  if (elemName && elemDesc) {
+    if (scEditElem >= 0 && scStory.storyElements[scEditElem]) {
+      scStory.storyElements[scEditElem].name = elemName;
+      scStory.storyElements[scEditElem].description = elemDesc;
+    } else if (!scStory.storyElements.some(e => e.name === elemName)) {
+      scStory.storyElements.push({
+        name: elemName, description: elemDesc, image: { url: "", meta: "" }
+      });
+    }
+  }
+}
+
+function scStoryPayload() {
+  scSyncForm();
+  scSyncOpenEditors();
+  return {
+    name: scStory.name,
+    description: scStory.description,
+    image: scStory.image,
+    characters: scStory.characters.map(char => ({
+      name: char.name,
+      description: char.description,
+      image: scNormalizeImage(char.image)
+    })),
+    story_elements: scStory.storyElements.map(elem => ({
+      name: elem.name,
+      description: elem.description,
+      image: scNormalizeImage(elem.image)
+    }))
+  };
+}
+
+async function scPublishStory() {
+  if (scBusy) return;
+  const payload = scStoryPayload();
+  if (!payload.name) {
+    scMessage("Enter a story name first.", "err");
+    scEl.storyName.focus();
+    return;
+  }
+
+  scSetBusy(true);
+  scEl.saveStoryBtn.textContent = "Publishing...";
+  scMessage("Uploading images and creating the gist...");
+  try {
+    const res = await fetch(SC_API.save, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error((data && data.error) || ("HTTP " + res.status));
+    }
+    scStory.gistId = data.gist_id || "";
+    scStory.gistUrl = data.html_url || "";
+    scEl.gistInput.value = scStory.gistUrl || scStory.gistId;
+    scUpdateGistBadge();
+    scMessage(
+      "Published " + (data.files || []).length + " files to " +
+      (scStory.gistUrl || scStory.gistId) +
+      ". Publishing again creates a new gist.",
+      "ok"
+    );
+  } catch (e) {
+    scMessage("Publish failed: " + e.message, "err");
+  } finally {
+    scEl.saveStoryBtn.textContent = "Publish to Gist";
+    scSetBusy(false);
+  }
+}
+
+async function scLoadStoryGist() {
+  if (scBusy) return;
+  const raw = (scEl.gistInput.value || "").trim();
+  if (!raw) {
+    scMessage("Paste a gist URL or gist id first.", "err");
+    scEl.gistInput.focus();
+    return;
+  }
+
+  scSetBusy(true);
+  scMessage("Loading gist...");
+  try {
+    const res = await fetch(SC_API.gist + "?gist_id=" + encodeURIComponent(raw));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error((data && data.error) || ("HTTP " + res.status));
+    }
+    const story = data.story || {};
+    scStory.gistId = data.gist_id || "";
+    scStory.gistUrl = data.html_url || "";
+    scStory.name = story.name || "";
+    scStory.description = story.description || "";
+    scStory.image = scNormalizeImage(story.image);
+    scStory.characters = (story.characters || []).map(char => ({
+      name: char.name || "",
+      description: char.description || "",
+      image: scNormalizeImage(char.image)
+    }));
+    scStory.storyElements = (story.story_elements || []).map(elem => ({
+      name: elem.name || "",
+      description: elem.description || "",
+      image: scNormalizeImage(elem.image)
+    }));
+    scEditChar = -1;
+    scEditElem = -1;
+    scClearCharForm();
+    scClearElemForm();
+    scLoadStoryIntoForm();
+    scMessage(
+      "Loaded " + scStory.characters.length + " character(s) and " +
+      scStory.storyElements.length + " element(s). Publishing creates a new gist.",
+      "ok"
+    );
+  } catch (e) {
+    scMessage("Load failed: " + e.message, "err");
+  } finally {
+    scSetBusy(false);
+  }
+}
+
+async function scInstallStory() {
+  if (scBusy) return;
+  if (!scStory.gistId) {
+    scMessage("Publish or load a gist first.", "err");
+    return;
+  }
+
+  scSetBusy(true);
+  scMessage("Installing locally...");
+  try {
+    const res = await fetch(SC_API.install, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ gist_id: scStory.gistId })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error((data && data.error) || ("HTTP " + res.status));
+    }
+    scMessage(
+      "Installed as " + data.name + " (" + (data.files || []).length +
+      " files). Select the story in chat to start using it.",
+      "ok"
+    );
+  } catch (e) {
+    scMessage("Install failed: " + e.message, "err");
+  } finally {
+    scSetBusy(false);
+  }
+}
+
+function scClearForm() {
+  if (scBusy) return;
+  if (!confirm("Clear the whole form? The published gist is not affected.")) return;
+
+  scStory.gistId = "";
+  scStory.gistUrl = "";
+  scStory.name = "";
+  scStory.description = "";
+  scStory.image = { url: "", meta: "" };
+  scStory.characters = [];
+  scStory.storyElements = [];
+  scEditChar = -1;
+  scEditElem = -1;
+  scAssign = { url: "", meta: "" };
+  scUndoSnapshot = null;
+
+  scEl.storyName.value = "";
+  scEl.storyDesc.value = "";
+  scEl.gistInput.value = "";
+  scEl.charImagePrompt.value = "";
+  scEl.elemImagePrompt.value = "";
+  scClearCharForm();
+  scClearElemForm();
+  scShowImage(scEl.storyImgPreview, scEl.storyImgMeta, null);
+  scShowImage(scEl.assignImgPreview, scEl.assignImgMeta, null);
+  scLoadStoryIntoForm();
+  scMessage("Form cleared.", "ok");
+}
+
 
 /* ================= wiring ================= */
 function scInit() {
-  scRefreshStorySelects("");
+  scRefreshCharSelects();
+  scRefreshElemSelects();
+  scRefreshImageTargetSelect();
+  scRenderLists();
+  scUpdateGistBadge();
+  scLoadLlmServers();
 
-  const storySel = document.getElementById("applyStorySel");
-  if (storySel) storySel.addEventListener("change", () => {
-    const storyId = storySel.value;
-    if (storyId) {
-      const stories = scGetStories();
-      const story = stories.find(s => String(s.id) === String(storyId));
-      if (story) scLoadStoryIntoForm(story);
-    } else {
-      scClearForm();
+  scEl.storyName.addEventListener("input", scSyncForm);
+  scEl.storyDesc.addEventListener("input", scSyncForm);
+
+  scEl.charSel.addEventListener("change", () => {
+    if (scEl.charSel.value === "") {
+      scEditChar = -1;
+      scClearCharForm();
+      return;
     }
+    scSelectCharacter(Number(scEl.charSel.value));
   });
 
-  const charSel = sc$("charSel");
-  if (charSel) charSel.addEventListener("change", () => {
-    const storyId = sc$("applyStorySel")?.value;
-    const charId = charSel.value;
-    if (storyId && charId) {
-      const stories = scGetStories();
-      const story = stories.find(s => String(s.id) === String(storyId));
-      const char = story?.characters.find(c => String(c.id) === String(charId));
-      if (char) scLoadCharIntoForm(story, char);
+  scEl.elemSel.addEventListener("change", () => {
+    if (scEl.elemSel.value === "") {
+      scEditElem = -1;
+      scClearElemForm();
+      return;
     }
+    scSelectElement(Number(scEl.elemSel.value));
   });
 
-  const elemSel = sc$("elemSel");
-  if (elemSel) elemSel.addEventListener("change", () => {
-    const storyId = sc$("applyStorySel")?.value;
-    const elemId = elemSel.value;
-    if (storyId && elemId) {
-      const stories = scGetStories();
-      const story = stories.find(s => String(s.id) === String(storyId));
-      const elem = story?.storyElements.find(e => String(e.id) === String(elemId));
-      if (elem) scLoadElemIntoForm(story, elem);
+  scEl.enhanceStoryBtn.addEventListener("click", () => scEnhance("story"));
+  scEl.enhanceCharBtn.addEventListener("click", () => scEnhance("character"));
+  scEl.enhanceElemBtn.addEventListener("click", () => scEnhance("element"));
+  scEl.undoEnhanceBtn.addEventListener("click", scUndoEnhance);
+
+  scEl.copyCharPromptBtn.addEventListener("click", () => scCopyPrompt(
+    scEl.charImagePrompt,
+    "Character image prompt copied.",
+    "No character image prompt yet - run AI Enhance on a character first."
+  ));
+  scEl.copyElemPromptBtn.addEventListener("click", () => scCopyPrompt(
+    scEl.elemImagePrompt,
+    "Element image prompt copied.",
+    "No element image prompt yet - run AI Enhance on an element first."
+  ));
+
+  scEl.addCharBtn.addEventListener("click", scSaveCharacter);
+  scEl.removeCharBtn.addEventListener("click", () => {
+    if (scEditChar < 0) {
+      scMessage("Select a character to remove.", "err");
+      return;
     }
+    scDeleteCharacter(scEditChar);
+  });
+  scEl.addElemBtn.addEventListener("click", scSaveElement);
+  scEl.removeElemBtn.addEventListener("click", () => {
+    if (scEditElem < 0) {
+      scMessage("Select an element to remove.", "err");
+      return;
+    }
+    scDeleteElement(scEditElem);
   });
 
-  const enhanceCharBtn = document.getElementById("enhanceCharBtn");
-  if (enhanceCharBtn) {
-    enhanceCharBtn.addEventListener("click", () => scAiEnhance("Character", enhanceCharBtn));
-  }
+  scEl.uploadAssignImageBtn.addEventListener("click", () => {
+    scEl.assignImageUpload.click();
+  });
+  scEl.assignImageUpload.addEventListener("change", event => {
+    const file = event.target.files && event.target.files[0];
+    if (file) scApplyImageBlob(file, "uploaded");
+    event.target.value = "";
+  });
+  scEl.clearAssignImageBtn.addEventListener("click", scClearAssign);
+  scEl.applyImageBtn.addEventListener("click", scApplyToTarget);
 
-  const enhanceElemBtn = document.getElementById("enhanceElemBtn");
-  if (enhanceElemBtn) {
-    enhanceElemBtn.addEventListener("click", () => scAiEnhance("Story Element", enhanceElemBtn));
-  }
-
-  const copyCharPromptBtn = document.getElementById("copyCharPromptBtn");
-  if (copyCharPromptBtn) copyCharPromptBtn.addEventListener("click", scCopyCharPrompt);
-
-  const copyElemPromptBtn = document.getElementById("copyElemPromptBtn");
-  if (copyElemPromptBtn) copyElemPromptBtn.addEventListener("click", scCopyElemPrompt);
-
-  const saveBtn = sc$("saveStoryBtn");
-  if (saveBtn) saveBtn.addEventListener("click", scSaveStory);
-
-  const clearBtn = sc$("clearBtn");
-  if (clearBtn) clearBtn.addEventListener("click", scClearForm);
-
-  const applyImageBtn = sc$("applyImageBtn");
-  if (applyImageBtn) applyImageBtn.addEventListener("click", scApplyImageToTarget);
-
-  const addCharBtn = sc$("addCharBtn");
-  if (addCharBtn) addCharBtn.addEventListener("click", scAddCharacter);
-
-  const removeCharBtn = sc$("removeCharBtn");
-  if (removeCharBtn) removeCharBtn.addEventListener("click", scRemoveCharacter);
-
-  const addElemBtn = sc$("addElemBtn");
-  if (addElemBtn) addElemBtn.addEventListener("click", scAddElement);
-
-  const removeElemBtn = sc$("removeElemBtn");
-  if (removeElemBtn) removeElemBtn.addEventListener("click", scRemoveElement);
-
-  const uploadAssignBtn = sc$("uploadAssignImageBtn");
-  const assignFileInput = sc$("assignImageUpload");
-  if (uploadAssignBtn && assignFileInput) {
-    uploadAssignBtn.addEventListener("click", () => assignFileInput.click());
-    assignFileInput.addEventListener("change", () => {
-      const file = assignFileInput.files && assignFileInput.files[0];
-      if (file) scApplyImageBlob(file, "uploaded");
-      assignFileInput.value = "";
-    });
-  }
-
-  const clearAssignBtn = sc$("clearAssignImageBtn");
-  if (clearAssignBtn) clearAssignBtn.addEventListener("click", () => { scSetAssignImageDataUrl("", ""); scMessage("Assignment image cleared.", "ok"); });
-
-  const backBtn = sc$("backToChatBtn");
-  if (backBtn) backBtn.addEventListener("click", () => {
-    if (window.opener && !window.opener.closed) {
-      try { window.opener.location.reload(); } catch (e) { /* cross-origin: ignore */ }
-      window.close();
-    } else {
-      location.href = "charxi_online.html";
+  scEl.loadGistBtn.addEventListener("click", scLoadStoryGist);
+  scEl.gistInput.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      scLoadStoryGist();
     }
   });
+  scEl.saveStoryBtn.addEventListener("click", scPublishStory);
+  scEl.installStoryBtn.addEventListener("click", scInstallStory);
+  scEl.clearBtn.addEventListener("click", scClearForm);
 
+  // Ctrl+V anywhere on the page stages a pasted image for Section 4.
   document.addEventListener("paste", event => {
-    const items = event.clipboardData && event.clipboardData.items;
-    if (!items) return;
+    const items = (event.clipboardData && event.clipboardData.items) || [];
     for (const item of items) {
-      if (item.type && item.type.indexOf("image/") === 0) {
-        event.preventDefault();
-        scApplyImageBlob(item.getAsFile(), "pasted");
-        return;
+      if ((item.type || "").indexOf("image/") === 0) {
+        const file = item.getAsFile();
+        if (file) {
+          event.preventDefault();
+          scApplyImageBlob(file, "pasted");
+          return;
+        }
       }
     }
   });
-
-  document.addEventListener("paste", async (event) => {
-    if (event.clipboardData && event.clipboardData.items) return;
-    try {
-      await scPasteImageFromClipboard();
-    } catch (e) { /* ignore */ }
-  });
-
-  scMessage("");
 }
 
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scInit);
-else scInit();
+scInit();
