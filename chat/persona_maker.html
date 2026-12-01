@@ -45,13 +45,52 @@
       margin-top: 8px; 
     }
 
-    /* Persona & Template Setup collapses from its header button. Keeping it a
-       plain button leaves the single collapsible element to the LLM card. */
+    /* Persona & Template Setup collapses from its header button and starts
+       collapsed: the setup fields only change once per persona, so the page
+       opens on the editor instead of a wall of selects. Keeping it a plain
+       button leaves the single collapsible element to the LLM card. */
     #setupToggle .fa-chevron-down { transition: transform 0.2s ease; }
     #setupToggle.collapsed .fa-chevron-down { transform: rotate(-90deg); }
 
     #imgPreviewWrap { display: none; }
     #imgPreviewWrap.show { display: block; }
+
+    /* Read-only outputs (image prompt, summary) in "Persona to be Saved". Same
+       colours, border and radius as the textareas, but the box grows with the
+       text instead of scrolling, and an empty box shows its placeholder. */
+    .labelBox {
+      background-color: #0b1017;
+      border: 1px solid #1e293b;
+      color: #f1f5f9;
+      border-radius: 0.75rem;
+      padding: 0.5rem 0.75rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      min-height: 56px;
+    }
+    .labelBox:empty::before { content: attr(data-placeholder); color: #64748b; }
+    .labelBox--desc { font-size: 0.875rem; }
+    /* The persona description is the one generated field the user may edit
+       before saving, so it is a textarea that grows with its text (no inner
+       scrollbar) instead of a read-only label. */
+    #personaDescOut {
+      display: block;
+      width: 100%;
+      min-height: 180px;
+      resize: none;
+      overflow: hidden;
+      white-space: pre-wrap;
+    }
+    #personaDescOut:focus {
+      outline: 2px solid rgba(99, 102, 241, 0.5);
+      outline-offset: 1px;
+    }
+
+    /* Save buttons stay disabled until a Persona Name and a portrait image are set. */
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
 
     /* Collapsible LLM Configuration card (mirrors role_maker.html) */
     details > summary {
@@ -91,9 +130,6 @@
     
     <div class="topNav hidden"><a href="index.html">&larr; Home</a></div>
 
-    <!-- Status Banner / Notifications -->
-    <div id="status" style="display:none" class="mb-4 px-4 py-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80 text-xs font-medium transition-all flex items-center gap-2"></div>
-
     <div class="grid grid-cols-1 gap-6 items-start">
       
       <div class="space-y-5">
@@ -126,21 +162,21 @@
         </details>
 
 
-        <!-- Persona & Template Setup (collapsible via header button) -->
+        <!-- Persona & Template Setup (collapsible via header button, starts collapsed) -->
         <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl">
-          <button id="setupToggle" type="button" class="w-full flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-400 cursor-pointer select-none">
+          <button id="setupToggle" type="button" aria-controls="setupContent" aria-expanded="false" class="collapsed w-full flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-400 cursor-pointer select-none">
             <i class="fa-solid fa-user-gear"></i> 2. Persona &amp; Template Setup
             <i class="fa-solid fa-chevron-down ml-auto text-slate-500" aria-hidden="true"></i>
           </button>
 
-          <div id="setupContent" class="space-y-4 pt-4">
+          <div id="setupContent" class="hidden space-y-4 pt-4">
             <!-- Persona Selector -->
             <div class="outRow flex flex-col gap-1.5">
               <label for="personaSelect" class="text-xs font-semibold text-slate-300">Select Persona</label>
               <select id="personaSelect" class="w-full rounded-xl px-3 py-2 text-sm">
                 <option value="">Select or create a persona...</option>
               </select>
-              <div class="hint text-[11px] text-slate-500">Load an existing persona to edit it, or start fresh in Persona Details below.</div>
+              <div class="hint text-[11px] text-slate-500">Load an existing persona to edit it, or start fresh in Persona User Edit below. Only personas saved on this computer are listed - published copies carrying a gist id are hidden.</div>
             </div>
 
             <!-- Template Selector -->
@@ -159,102 +195,17 @@
           </div>
         </div>
 
-        <!-- Persona Details: save controls on top, image first, then name,
-             summary and the description that feeds AI Enhance. -->
+        <!-- Card 3: the user's rough idea. AI Enhance reads this box and fills
+             the outputs in the "Persona to be Saved" card below. -->
         <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
-          <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2">
-            <i class="fa-solid fa-id-card"></i> 3. Persona Details
+          <h2 class="text-xs font-bold uppercase tracking-wider text-sky-400 flex items-center gap-2">
+            <i class="fa-solid fa-pen-to-square"></i> 3. Persona User Edit
           </h2>
 
-          <!-- Save & Publish toolbar (top of the section) -->
-          <div class="btnRow flex flex-wrap gap-2.5">
-            <button id="saveLocalBtn" type="button" class="flex-1 min-w-[120px] py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-200 font-medium text-sm transition flex items-center justify-center gap-2" title="Save locally only (chats/personas/)">
-              <i class="fa-solid fa-hard-drive"></i> Save Local
-            </button>
-            <button id="saveGistBtn" type="button" class="flex-1 min-w-[120px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 border border-indigo-500 text-white font-medium text-sm transition flex items-center justify-center gap-2" title="Publish to GitHub Gist (requires token in Setup)">
-              <i class="fa-solid fa-cloud-arrow-up"></i> Publish Online
-            </button>
-            <button id="saveBothBtn" type="button" class="flex-1 min-w-[120px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-sm shadow-lg shadow-emerald-500/10 transition flex items-center justify-center gap-2" title="Save locally AND publish to GitHub Gist">
-              <i class="fa-solid fa-hard-drive"></i>
-              <i class="fa-solid fa-cloud-arrow-up"></i> Save Both
-            </button>
-          </div>
-          <p class="hint text-[10px] text-slate-500">Saves immediately and clears the form. Online publishing needs a GitHub token in <a href="/setup" class="text-indigo-400 hover:underline">Setup</a>. A "both" save names the local files <code>name!gistid.txt</code> / <code>name!gistid.jpg</code>.</p>
-
-          <!-- Image (first in the details) -->
-          <div class="border-t border-slate-800/60 pt-4 space-y-3">
-            <div class="flex items-center justify-between border-b border-slate-800/80 pb-3">
-              <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-2">
-                <i class="fa-regular fa-image"></i> Image
-              </h3>
-              <button class="copyBtn px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/60 rounded-lg text-xs font-medium transition flex items-center gap-1" data-copy="personaImageDesc" type="button">
-                <i class="fa-regular fa-copy"></i> Copy
-              </button>
-            </div>
-
-            <div class="hint text-xs text-slate-400 leading-relaxed bg-slate-900/40 p-3 rounded-xl border border-slate-800/50">
-              Generate image at <a href="https://perchance.org/ai-text-to-image-generator" target="_blank" rel="noopener" class="text-indigo-400 hover:underline font-medium">perchance.org/ai-text-to-image-generator</a>. <br/>Use <b>Drawn Anime</b>, Shape: <b>Square</b>.
-            </div>
-
-            <div class="flex items-center justify-between gap-3 text-xs text-slate-400 bg-[#0b1017] p-2.5 rounded-xl border border-slate-800/80">
-              <label for="imageLook" class="flex items-center gap-1.5 font-medium">
-                <i class="fa-solid fa-wand-magic-sparkles text-indigo-400"></i> Image look
-              </label>
-              <select id="imageLook" class="rounded-lg px-2.5 py-1.5 text-xs" title="Flattering style added to the image prompt. Re-Enhance to apply it.">
-                <option value="plain">As written</option>
-                <option value="attractive">Attractive</option>
-                <option value="sultry">Alluring</option>
-              </select>
-            </div>
-
-            <div class="outRow flex flex-col gap-1.5">
-              <label for="personaImageDesc" class="text-xs font-semibold text-slate-300">Perchance Prompt Output</label>
-              <textarea id="personaImageDesc" rows="3" placeholder="Image prompt appears here..." class="w-full rounded-xl px-3 py-2 text-xs font-mono leading-relaxed"></textarea>
-            </div>
-
-            <div id="imgTools" class="flex flex-wrap items-center gap-2 pt-1">
-              <button id="pasteImgBtn" class="imgBtn primary flex-1 min-w-[100px] py-2 px-3 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 rounded-xl text-xs font-semibold transition flex items-center justify-center gap-1.5" type="button">
-                <i class="fa-solid fa-paste"></i> Paste Image
-              </button>
-              <button id="uploadImgBtn" class="imgBtn py-2 px-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 rounded-xl text-xs font-medium transition flex items-center justify-center gap-1.5" type="button">
-                <i class="fa-solid fa-upload"></i> Upload
-              </button>
-              <input id="uploadImgInput" type="file" accept="image/*" hidden />
-              <button id="clearImgBtn" class="imgBtn py-2 px-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-400 hover:text-red-400 rounded-xl text-xs font-medium transition" type="button">
-                Clear
-              </button>
-            </div>
-
-            <div id="imgPreviewWrap" class="space-y-2 pt-2">
-              <div class="relative rounded-xl overflow-hidden border border-slate-700/80 bg-black/40 group">
-                <img id="imgPreview" alt="450x450 image preview" class="w-full h-auto max-h-[260px] object-contain mx-auto" />
-              </div>
-              <div id="imgMeta" class="text-[11px] text-slate-400 font-mono bg-slate-900/60 p-2 rounded-lg border border-slate-800/80"></div>
-            </div>
-
-            <div id="imgStatus" class="hint text-xs text-slate-500">
-              Paste (Ctrl+V / button) or Upload a Perchance image — it is resized to 450&times;450 automatically.
-            </div>
-          </div>
-
-          <!-- Persona Name -->
-          <div class="outRow flex flex-col gap-1.5 border-t border-slate-800/60 pt-4">
-            <label for="personaName" class="text-xs font-semibold text-slate-300">Persona Name</label>
-            <input id="personaName" type="text" placeholder="e.g. Aiko, Assistant" class="w-full rounded-xl px-3 py-2 text-sm" />
-            <div class="hint text-[11px] text-slate-500">Saved as: <code>chats/personas/&lt;name&gt;.txt</code></div>
-          </div>
-
-          <!-- 50-word Summary -->
           <div class="outRow flex flex-col gap-1.5">
-            <label for="personaSummary" class="text-xs font-semibold text-slate-300">50-word Summary (for gist description)</label>
-            <textarea id="personaSummary" placeholder="Auto-generated when you press AI Enhance (optional - editable)." class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed min-h-[90px] font-mono"></textarea>
-            <p class="hint text-[10px] text-slate-500">Used as the gist description when publishing. Keep it under 50 words.</p>
-          </div>
-
-          <!-- Persona Description + AI tools -->
-          <div class="outRow flex flex-col gap-1.5 border-t border-slate-800/60 pt-4">
             <label for="personaDesc" class="text-xs font-semibold text-slate-300">Persona Description</label>
-            <textarea id="personaDesc" placeholder="Describe the persona in plain words, then press AI Enhance to send it to the LLM..." class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed min-h-[180px] font-mono"></textarea>
+            <textarea id="personaDesc" rows="6" placeholder="Describe the persona in plain words, then press AI Enhance to send it to the LLM..." class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed min-h-[150px] font-mono"></textarea>
+            <div class="hint text-[11px] text-slate-500">Your starting idea. AI Enhance leaves this box alone and fills the finished persona, image prompt and 50-word summary in section 4 - press it again after editing. The persona description in section 4 is editable, so you can tune the saved text by hand.</div>
           </div>
 
           <div class="btnRow flex flex-wrap gap-2.5">
@@ -265,20 +216,109 @@
               <i class="fa-solid fa-rotate-left"></i> Undo
             </button>
             <button id="clearBtn" type="button" class="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-medium text-xs transition flex items-center justify-center gap-1.5">
-              <i class="fa-solid fa-trash-can"></i> Clear
+              <i class="fa-solid fa-trash-can"></i> Clear all
             </button>
+          </div>
+        </div>
+
+        <!-- Status Banner / Notifications: sits between the edit card and the
+             review card, where AI Enhance / save results are read. -->
+        <div id="status" style="display:none" class="px-4 py-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80 text-xs font-medium transition-all flex items-center gap-2"></div>
+
+        <!-- Card 4: review what will be saved. The name and the persona
+             description stay editable; the image prompt and summary are
+             read-only labels, with a single "Copy Prompt" button. -->
+        <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2">
+            <i class="fa-solid fa-id-card"></i> 4. Persona to be Saved
+          </h2>
+
+          <!-- Save & Publish (review the card, then save) -->
+          <div class="space-y-2">
+            <div class="btnRow flex flex-wrap gap-2.5">
+              <button id="saveLocalBtn" type="button" class="flex-1 min-w-[120px] py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-200 font-medium text-sm transition flex items-center justify-center gap-2" title="Save locally only (chats/personas/)">
+                <i class="fa-solid fa-hard-drive"></i> Save Local
+              </button>
+              <button id="saveGistBtn" type="button" class="flex-1 min-w-[120px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 border border-indigo-500 text-white font-medium text-sm transition flex items-center justify-center gap-2" title="Publish to GitHub Gist (requires token in Setup)">
+                <i class="fa-solid fa-cloud-arrow-up"></i> Publish Online
+              </button>
+              <button id="saveBothBtn" type="button" class="flex-1 min-w-[120px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-sm shadow-lg shadow-emerald-500/10 transition flex items-center justify-center gap-2" title="Save locally AND publish to GitHub Gist">
+                <i class="fa-solid fa-hard-drive"></i>
+                <i class="fa-solid fa-cloud-arrow-up"></i> Save Both
+              </button>
+            </div>
+            <p class="hint text-xs leading-relaxed text-slate-400">Saves immediately and clears the form. All three buttons stay disabled until a Persona Name is entered below and the portrait image is pasted above. Online publishing needs a GitHub token in <a href="/setup" class="text-indigo-400 hover:underline">Setup</a>. A "both" save names the local files <code>name!gistid.txt</code> / <code>name!gistid.jpg</code>.</p>
+          </div>
+
+          <!-- Image -->
+          <div class="space-y-2">
+            <div class="border-b border-slate-800/80 pb-1.5">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-2">
+                <i class="fa-regular fa-image"></i> Image
+              </h3>
+            </div>
+
+            <div class="hint text-xs text-slate-400 leading-relaxed bg-slate-900/40 p-2.5 rounded-xl border border-slate-800/50">
+              Generate image at <a href="https://perchance.org/ai-text-to-image-generator" target="_blank" rel="noopener" class="text-indigo-400 hover:underline font-medium">perchance.org/ai-text-to-image-generator</a>.<br/>
+              <b>Set Shape: Square.</b> Use only <b>Art Style: Painted Anime, Anime, Drawn Anime, Cute Anime, Soft Anime, Vintage Anime, Neon Vintage Anime or Manga</b>. Any other types may have the Persona <b>REJECTED!</b>
+            </div>
+
+            <div class="outRow flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-xs font-semibold text-slate-300">Perchance Prompt</div>
+                <button class="copyBtn px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/60 rounded-lg text-xs font-medium transition flex items-center gap-1" data-copy="personaImageDesc" type="button">
+                  <i class="fa-regular fa-copy"></i> Copy Prompt
+                </button>
+              </div>
+              <div id="personaImageDesc" class="labelBox" data-placeholder="Image prompt appears here..."></div>
+            </div>
+
+            <div id="imgPreviewWrap" class="space-y-2 pt-2">
+              <div class="relative rounded-xl overflow-hidden border border-slate-700/80 bg-black/40 group">
+                <img id="imgPreview" alt="450x450 image preview" class="w-full h-auto max-h-[260px] object-contain mx-auto" />
+              </div>
+              <div id="imgMeta" class="text-[11px] text-slate-400 font-mono bg-slate-900/60 p-2 rounded-lg border border-slate-800/80"></div>
+            </div>
+
+            <div id="imgStatus" class="hint text-xs text-slate-500">
+              Copy an image from Perchance and press Ctrl+V here — it is resized to 450&times;450 automatically. The portrait is required: the save buttons stay disabled until this image and the Persona Name below are both set.
+            </div>
+          </div>
+
+          <!-- Persona Name (the only editable field in this card) -->
+          <div class="outRow flex flex-col gap-1.5 border-t border-slate-800/60 pt-4">
+            <label for="personaName" class="text-xs font-semibold text-slate-300">Persona Name</label>
+            <input id="personaName" type="text" placeholder="e.g. Aiko, Assistant" class="w-full rounded-xl px-3 py-2 text-sm" />
+            <div class="hint text-xs leading-relaxed text-slate-400">Required - a persona cannot be saved or published without a name, and a pasted portrait image is required too. AI Enhance suggests a name when this box is empty.</div>
+          </div>
+
+          <!-- 50-word Summary -->
+          <div class="outRow flex flex-col gap-1.5">
+            <div class="text-xs font-semibold text-slate-300">50-word Summary</div>
+            <div id="personaSummary" class="labelBox" data-placeholder="Generated by AI Enhance..."></div>
+          </div>
+
+          <!-- Persona Description: AI Enhance fills it, and the user may edit it
+               before saving - this text is what gets saved as the persona. -->
+          <div class="outRow flex flex-col gap-1.5 border-t border-slate-800/60 pt-4">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-slate-300">Persona Description</span>
+              <span class="text-[11px] text-slate-500 flex items-center gap-1"><i class="fa-solid fa-pen-to-square"></i> editable</span>
+            </div>
+            <textarea id="personaDescOut" rows="8" placeholder="Press AI Enhance to build the persona description, or type your own..." class="labelBox labelBox--desc" aria-label="Persona description (editable)"></textarea>
+            <div class="hint text-xs leading-relaxed text-slate-400">Generated by AI Enhance - edit it freely before saving. This is the text stored as the persona (<code>name.txt</code>) and published to the gist.</div>
           </div>
         </div>
 
 
       </div>
 
-      <!-- Persona image + edit history now live inside the Persona Details card. -->
+      <!-- The persona image lives inside the "Persona to be Saved" card above. -->
 
     </div>
   </main>
 
-  <!-- JavaScript - Preserved 100% of original logic and APIs -->
+  <!-- JavaScript - Persona Maker logic: multi-call AI Enhance + modality saves -->
   <script>
     let TEMPLATES = [];
     let TEMPLATE_CACHE = {};
@@ -311,6 +351,7 @@
     const nameEl = document.getElementById("personaName");
     const tplSel = document.getElementById("tplSelect");
     const descEl = document.getElementById("personaDesc");
+    const descOutEl = document.getElementById("personaDescOut");
     const summaryEl = document.getElementById("personaSummary");
     const enhanceBtn = document.getElementById("enhanceBtn");
     const undoBtn = document.getElementById("undoBtn");
@@ -320,7 +361,50 @@
     const modelSel = document.getElementById("modelSelect");
     const modelFilterEl = document.getElementById("modelFilter");
     const modelFilterCount = document.getElementById("modelFilterCount");
-                            document.querySelectorAll(".copyBtn[data-copy]").forEach(b => {
+
+    // A persona is not complete without a name (it becomes <name>.txt locally and
+    // the gist title) and a portrait image, so the three save buttons stay
+    // disabled until both are present.
+    const SAVE_BUTTONS = ["saveLocalBtn", "saveGistBtn", "saveBothBtn"]
+      .map(id => document.getElementById(id))
+      .filter(Boolean);
+
+    // The persona description in card 4 is editable: AI Enhance fills it, the user
+    // tweaks it, and savePersona reads it back with .value. The box grows with its
+    // text so the whole persona stays visible without an inner scrollbar.
+    function growDescOut() {
+      if (!descOutEl) return;
+      descOutEl.style.height = "auto";
+      descOutEl.style.height = (descOutEl.scrollHeight + 2) + "px";
+    }
+    function setDescOut(text) {
+      if (!descOutEl) return;
+      descOutEl.value = text || "";
+      growDescOut();
+    }
+    if (descOutEl) descOutEl.oninput = growDescOut;
+
+    // The save buttons unlock only when both requirements are met: a Persona
+    // Name and a pasted portrait image.
+    function syncSaveButtons() {
+      const hasName = !!nameEl.value.trim();
+      const hasImage = !!currentImageBlob;
+      const ready = hasName && hasImage;
+      SAVE_BUTTONS.forEach(btn => {
+        if (!btn.dataset.restTitle) btn.dataset.restTitle = btn.getAttribute("title") || "";
+        btn.disabled = !ready;
+        btn.classList.toggle("opacity-40", !ready);
+        btn.classList.toggle("cursor-not-allowed", !ready);
+        if (ready) { btn.title = btn.dataset.restTitle; return; }
+        btn.title = !hasName && !hasImage
+          ? "Enter a Persona Name and paste the portrait image first - a persona needs both."
+          : (!hasName
+              ? "Enter a Persona Name first - a persona cannot be saved without one."
+              : "Paste the portrait image first (Ctrl+V) - a persona cannot be saved without one.");
+      });
+    }
+
+    document.querySelectorAll(".copyBtn[data-copy]").forEach(b => {
       const origLabel = b.innerHTML;
       b.onclick = async () => {
         const el = document.getElementById(b.dataset.copy);
@@ -349,8 +433,8 @@
       statusEl.style.display = "flex";
       statusEl.textContent = msg;
       statusEl.className = isErr 
-        ? "mb-4 px-4 py-2.5 rounded-lg bg-red-950/40 border border-red-800/80 text-xs font-medium text-red-300 transition-all flex items-center gap-2"
-        : "mb-4 px-4 py-2.5 rounded-lg bg-slate-900/80 border border-slate-700/80 text-xs font-medium text-indigo-300 transition-all flex items-center gap-2";
+        ? "px-4 py-2.5 rounded-lg bg-red-950/40 border border-red-800/80 text-xs font-medium text-red-300 transition-all flex items-center gap-2"
+        : "px-4 py-2.5 rounded-lg bg-slate-900/80 border border-slate-700/80 text-xs font-medium text-indigo-300 transition-all flex items-center gap-2";
     }
 
     function llmChoice() {
@@ -363,8 +447,16 @@
       return (srv.name || c.server || "?") + " / " + (c.model || "?");
     }
 
-    function setUndoSnapshot(value) {
-      undoSnapshot = value || null;
+    function snapshotOutputs() {
+      return {
+        desc: descOutEl ? descOutEl.value : "",
+        prompt: document.getElementById("personaImageDesc").textContent,
+        summary: summaryEl ? summaryEl.textContent : ""
+      };
+    }
+
+    function setUndoSnapshot(snap) {
+      undoSnapshot = (snap && (snap.desc || snap.prompt || snap.summary)) ? snap : null;
       if (undoBtn) undoBtn.disabled = !undoSnapshot;
     }
 
@@ -372,9 +464,12 @@
       if (!undoSnapshot) return;
       const restored = undoSnapshot;
       undoSnapshot = null;
-      descEl.value = restored;
+      if (descOutEl) setDescOut(restored.desc || "");
+      const imgEl = document.getElementById("personaImageDesc");
+      if (imgEl) imgEl.textContent = restored.prompt || "";
+      if (summaryEl) summaryEl.textContent = restored.summary || "";
       if (undoBtn) undoBtn.disabled = true;
-      setStatus("Restored the previous description.", false);
+      setStatus("Restored the previous persona output.", false);
     }
 
     async function loadServers() {
@@ -424,8 +519,14 @@
       if (!modelFilterEl.oninput) { modelFilterEl.oninput = () => applyModelFilter(window.__personaMakerAllModels || names, live); }
     }
 
+    // Published personas are stored as "base!<gist_id>"; the picker only lists
+    // personas the user saved on this computer (plain names, no gist id).
+    function isLocalPersona(name) {
+      return !!name && !/![0-9a-fA-F]{16,}$/.test(name);
+    }
+
     async function loadPersonas() {
-      try { const res = await fetch("/api/personas?names_only=1", { cache: "no-store" }); if (!res.ok) throw new Error("API " + res.status); const data = await res.json(); PERSONAS = (data.personas || []).filter(Boolean); } catch (e) { PERSONAS = []; setStatus("Could not load personas from server: " + e.message, true); }
+      try { const res = await fetch("/api/personas?names_only=1", { cache: "no-store" }); if (!res.ok) throw new Error("API " + res.status); const data = await res.json(); PERSONAS = (data.personas || []).filter(isLocalPersona); } catch (e) { PERSONAS = []; setStatus("Could not load personas from server: " + e.message, true); }
       personaSel.innerHTML = ""; const o0 = document.createElement("option"); o0.value = ""; o0.textContent = "Select or create a persona..."; personaSel.appendChild(o0);
       PERSONAS.forEach(name => { const o = document.createElement("option"); o.value = name; o.textContent = name; personaSel.appendChild(o); });
       setStatus("");
@@ -473,14 +574,20 @@
 
     document.getElementById("tplPreviewBtn").onclick = showTemplatePreview;
 
-    // Collapse/expand the Persona & Template Setup card from its header.
+    // Collapse/expand the Persona & Template Setup card from its header. It
+    // starts collapsed (the markup ships the "hidden"/"collapsed" classes) so
+    // the page opens on sections 3-4 where the actual work happens.
     const setupToggle = document.getElementById("setupToggle");
     const setupContent = document.getElementById("setupContent");
     if (setupToggle && setupContent) {
-      setupToggle.onclick = () => {
-        const collapsed = setupContent.classList.toggle("hidden");
+      const setSetupCollapsed = (collapsed) => {
+        setupContent.classList.toggle("hidden", collapsed);
         setupToggle.classList.toggle("collapsed", collapsed);
+        setupToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
       };
+      setSetupCollapsed(true);
+      // Clicking flips the current state: hidden -> expand, visible -> collapse.
+      setupToggle.onclick = () => setSetupCollapsed(!setupContent.classList.contains("hidden"));
     }
 
     personaSel.onchange = async () => {
@@ -489,10 +596,12 @@
       if (!name) {
         nameEl.value = "";
         descEl.value = "";
-        if (summaryEl) summaryEl.value = "";
-        if (imgEl) imgEl.value = "";
+        setDescOut("");
+        if (summaryEl) summaryEl.textContent = "";
+        if (imgEl) imgEl.textContent = "";
         setUndoSnapshot(null);
         setStatus("");
+        syncSaveButtons();
         return;
       }
       setStatus("Loading persona \"" + name + "\"...");
@@ -500,15 +609,23 @@
         const text = await fetchPersonaText(name);
         // Published personas are stored as name!gistid; edit/show just the name.
         nameEl.value = name.replace(/![0-9a-fA-F]{16,}$/, "");
+        syncSaveButtons();
+        // The saved text is the finished persona, so it seeds both the editable
+        // starting point and the editable description that gets saved again.
         descEl.value = text;
-        if (imgEl) imgEl.value = PERSONA_IMAGE_CACHE[name] || "";
-        if (summaryEl) summaryEl.value = "";
+        setDescOut(text);
+        if (imgEl) imgEl.textContent = PERSONA_IMAGE_CACHE[name] || "";
+        if (summaryEl) summaryEl.textContent = "";
         setUndoSnapshot(null);
         setStatus("Persona \"" + name + "\" loaded.", false);
       } catch (e) { setStatus("Failed to load persona: " + e.message, true); }
     };
 
-    nameEl.oninput = () => { const n = nameEl.value.trim(); if (n && PERSONAS.includes(n) && personaSel.value !== n) { personaSel.value = n; } };
+    nameEl.oninput = () => {
+      const n = nameEl.value.trim();
+      if (n && PERSONAS.includes(n) && personaSel.value !== n) { personaSel.value = n; }
+      syncSaveButtons();
+    };
 
     // Single-shot completion through /api/ai/enhance (same endpoint Story
     // Creator uses). Sending explicit system + prompt plus the provider name
@@ -549,18 +666,78 @@
       } catch (e) { return ""; }
     }
 
+    // Models sometimes wrap the image prompt in chatter ("Here's a detailed
+    // Perchance AI text-to-image prompt based on your persona description:",
+    // "**Prompt:**") or quotes. Keep only the prompt paragraph itself.
+    function cleanImagePrompt(raw) {
+      let text = String(raw || "").replace(/\r\n?/g, "\n").trim();
+      // Drop a fenced code block around the answer.
+      text = text.replace(/^```[a-z]*\s*/i, "").replace(/```\s*$/, "").trim();
+      // If the reply labels the prompt anywhere, keep only what follows the last
+      // label ("Prompt:", "**Image prompt:**", "... description: **Prompt:**").
+      const labelAt = text.toLowerCase().lastIndexOf("prompt:");
+      if (labelAt >= 0) {
+        const after = text.slice(labelAt + "prompt:".length).trim();
+        if (after.replace(/[\s*_`"'\-–—]/g, "").length > 20) text = after;
+      }
+      const stripMarks = (line) => line.replace(/^[#>•\s]+/, "").replace(/[*`]/g, "").replace(/\s+/g, " ").trim();
+      const chatter = /^(here('|\u2019)?s\b|here is\b|there you go\b|sure\b|certainly\b|of course\b|absolutely\b|below is\b|this is\b|i('|\u2019)?ve\b|i have\b|using (the|your|this)\b|based on\b|as requested\b)/i;
+      const kept = [];
+      for (const line of text.split("\n").map(stripMarks).filter(Boolean)) {
+        if (!kept.length && (chatter.test(line) || (line.endsWith(":") && !/,/.test(line)))) continue;
+        kept.push(line);
+      }
+      if (!kept.length) {
+        // All chatter on one line ("... persona description: a young woman, ..."):
+        // keep whatever follows the first colon.
+        const colon = text.search(/:\s/);
+        const tail = colon >= 0 ? text.slice(colon + 1).trim() : "";
+        if (tail.replace(/[\s*_`"'\-–—]/g, "").length > 20) kept.push(stripMarks(tail));
+      }
+      let prompt = kept.join(" ").replace(/\s+/g, " ").trim();
+      prompt = prompt.replace(/^["'\u201c\u201d\u2018\u2019\s]+/, "").replace(/["'\u201c\u201d\u2018\u2019\s]+$/, "");
+      return prompt;
+    }
+
+    // Name suggestions come back as "Name: Mira Vale." or "**Mira Vale**" or
+    // "Mira Vale, a cheerful cafe owner". Keep the first + last name (two words)
+    // and let the server sanitize it into a file stem. "" when nothing is left.
+    function cleanPersonaName(raw) {
+      let text = String(raw || "").replace(/\r\n?/g, "\n").trim();
+      text = text.replace(/^```[a-z]*\s*/i, "").replace(/```\s*$/, "").trim();
+      const firstLine = text.split("\n")
+        .map(line => line.replace(/^[#>*_\-\s]+/, "").replace(/[*`]/g, "").trim())
+        .find(Boolean) || "";
+      let name = firstLine
+        .replace(/^name\s*[:\-]\s*/i, "")                  // "Name: Aiko"
+        .replace(/["\u201c\u201d\u2018\u2019]/g, " ")      // quotes
+        .split(/[,;:!?()\[\]{}\u2014\u2013]/)[0]           // "Aiko, the ..." -> "Aiko"
+        .replace(/[^\p{L}\p{N} _-]+/gu, " ")               // keep letters (any script)
+        .replace(/\s+/g, " ")
+        .trim();
+      let words = name.split(" ").filter(Boolean);
+      // "Dr. Mira Vale" -> "Mira Vale": an honorific would eat the last-name slot.
+      if (words.length >= 3 && /^(mr|mrs|ms|miss|dr|prof|professor|sir|madam)$/i.test(words[0])) {
+        words = words.slice(1);
+      }
+      name = words.slice(0, 2).join(" ").slice(0, 24).trim();  // first + last name
+      return name.replace(/^[_\-\s]+/, "").replace(/[_\-\s]+$/, "");
+    }
+
     enhanceBtn.onclick = async () => {
       const desc = descEl.value.trim();
       const filter = (modelFilterEl && modelFilterEl.value || "").trim();
       const llm = llmChoice();
-      if (!desc) { setStatus("Enter a description first.", true); return; }
+      if (!desc) { setStatus("Enter a starting description first.", true); return; }
       if (!llm.server || !llm.model) { setStatus("Pick an LLM server and model first.", true); return; }
 
-      const lookEl = document.getElementById("imageLook");
-      const look = lookEl ? lookEl.value : "plain";
-      const lookWord = look === "sultry" ? "alluring and flirty" : look === "attractive" ? "attractive and flattering" : "as described";
-
-      setUndoSnapshot(descEl.value);
+      setUndoSnapshot(snapshotOutputs());
+      // Every run starts from a clean slate so text from an earlier (or failed)
+      // run can never be saved by mistake. Undo restores the snapshot above.
+      const imgEl = document.getElementById("personaImageDesc");
+      setDescOut("");
+      if (imgEl) imgEl.textContent = "";
+      if (summaryEl) summaryEl.textContent = "";
       enhanceBtn.disabled = true;
       setStatus("Enhancing description with AI (" + llmLabel() + ")...");
       try {
@@ -575,26 +752,30 @@
           (filter ? " Also incorporate this focus: " + filter + "." : "") + guidance,
           "Rough persona idea:\n" + desc
         );
-        descEl.value = enhanced;
-        descEl._lastEnhanced = true;
+        // The rough idea in card 3 stays untouched; the polished persona goes
+        // into the editable description box in card 4.
+        setDescOut(enhanced);
 
         // 2) Perchance image prompt (failure is non-fatal)
         setStatus("Description enhanced. Generating image prompt...");
         let imagePrompt = "";
         try {
-          imagePrompt = await callAi(
+          const rawPrompt = await callAi(
             "You write a single detailed Perchance AI text-to-image prompt for a character portrait. " +
             "Use only appearance details that can be gleaned from the persona description and fill gaps with " +
-            "simple, neutral defaults. Frame the shot from the hips up, make the character look " + lookWord + ", " +
+            "simple, neutral defaults. Frame the shot from the hips up, make the character look attractive and flattering, " +
             "with a warm genuine smile, and match their pose/expression to their personality. " +
-            "Include hair, eyes, face, body type, clothing, lighting and art style. " +
-            "Use a drawn-anime style, centered composition, clean background and soft lighting. " +
-            "One paragraph only - no preamble, no explanation, no quotes, no bullet points.",
+            "Include hair, eyes, face, body type, clothing and lighting. " +
+            "Use centered composition, a clean background and soft lighting. " +
+            "Do not mention the medium or rendering technique - the user sets that. " +
+            "Start directly with the visual description: no greeting, no preamble, no label such as 'Prompt:', " +
+            "no explanation, no quotes, no bullet points, one paragraph only.",
             "Persona description:\n" + enhanced
           );
+          // Strip any chatter/markup the model wrapped around the prompt.
+          imagePrompt = cleanImagePrompt(rawPrompt) || rawPrompt.trim();
         } catch (e) { imagePrompt = ""; }
-        const imgEl = document.getElementById("personaImageDesc");
-        if (imagePrompt && imgEl) imgEl.value = imagePrompt;
+        if (imgEl) imgEl.textContent = imagePrompt;
 
         // 3) ~50-word gist summary (deterministic fallback caps it at 50 words)
         setStatus("Image prompt ready. Generating 50-word summary...");
@@ -607,9 +788,26 @@
           );
         } catch (e) { summary = ""; }
         summary = (summary || enhanced).split(/\s+/).filter(Boolean).slice(0, 50).join(" ");
-        if (summaryEl && summary) summaryEl.value = summary;
+        if (summaryEl) summaryEl.textContent = summary;
 
-        setStatus("AI Enhance complete (" + llmLabel() + "). Review, then save.", false);
+        setStatus("Summary ready. Suggesting a persona name...");
+        // 4) Persona Name, only when the box is still empty, so the save buttons
+        // unlock without the user having to invent a name first.
+        if (!nameEl.value.trim()) {
+          try {
+            nameEl.value = cleanPersonaName(await callAi(
+              "You name chatbot personas. Reply with the persona's full name: a first name followed " +
+              "by a last name (two words, at most 24 characters, no honorific such as Dr or Ms). " +
+              "Reply with the name alone - no quotes, no punctuation, no label such as 'Name:', no explanation.",
+              "Persona description:\n" + enhanced
+            ));
+          } catch (e) { /* keep the field empty; the user can still type a name */ }
+          syncSaveButtons();
+        }
+        const suggested = nameEl.value.trim();
+        setStatus("AI Enhance complete (" + llmLabel() + ")." +
+          (suggested ? " Name suggested: \"" + suggested + "\"." : " Enter a Persona Name to enable saving.") +
+          " Review, then save.", false);
       } catch (e) {
         setStatus("Enhance failed: " + e.message, true);
       } finally {
@@ -621,18 +819,17 @@
       personaSel.value = "";
       nameEl.value = "";
       descEl.value = "";
-      if (summaryEl) summaryEl.value = "";
+      setDescOut("");
+      if (summaryEl) summaryEl.textContent = "";
       const imgDescEl = document.getElementById("personaImageDesc");
-      if (imgDescEl) imgDescEl.value = "";
-      const lookEl = document.getElementById("imageLook");
-      if (lookEl) lookEl.value = "plain";
+      if (imgDescEl) imgDescEl.textContent = "";
       currentImageBlob = null;
       if (imgPreview) imgPreview.removeAttribute("src");
       if (imgPreviewWrap) imgPreviewWrap.classList.remove("show");
       if (imgMeta) imgMeta.textContent = "";
       setImgStatus("");
       setUndoSnapshot(null);
-      delete descEl._lastEnhanced;
+      syncSaveButtons();
     }
 
     async function imageToJpegBase64(blob) {
@@ -657,22 +854,27 @@
 
     async function savePersona(modality) {
       const name = nameEl.value.trim();
-      const desc = descEl.value.trim();
+      // The editable description box in card 4 holds the persona that gets saved,
+      // including any manual edits made after AI Enhance.
+      const desc = (descOutEl ? descOutEl.value : "").trim();
       const imgEl = document.getElementById("personaImageDesc");
-      const imgDesc = imgEl ? imgEl.value.trim() : "";
-      const summary = summaryEl ? summaryEl.value.trim() : "";
+      const imgDesc = imgEl ? imgEl.textContent.trim() : "";
+      const summary = summaryEl ? summaryEl.textContent.trim() : "";
       if (!name) { setStatus("Enter a name first.", true); return; }
-      if (!desc) { setStatus("Enter a description first.", true); return; }
+      if (!currentImageBlob) { setStatus("Paste the persona portrait first (Ctrl+V in card 4) - a persona cannot be saved without an image.", true); return; }
+      if (!desc) { setStatus("Press AI Enhance to build the persona description first.", true); return; }
 
       const imageJpeg = await imageToJpegBase64(currentImageBlob);
       const payload = {
         name: name,
         text: desc,
         image_desc: imgDesc,
-        summary_50w: summary,
+        // Never let the gist description fall back to something generic: if the
+        // summary label is empty, use the first 50 words of the persona.
+        summary_50w: summary || desc.split(/\s+/).filter(Boolean).slice(0, 50).join(" "),
         modality: modality,
         save_to_gist: (modality === "gist" || modality === "both"),
-        generate_summary: !!descEl._lastEnhanced
+        generate_summary: true
       };
       if (imageJpeg) payload.image_jpeg = imageJpeg;
 
@@ -717,12 +919,11 @@
       setStatus("Form cleared.", false);
     };
 
-    /* ---- Image handling (paste / upload / resize / copy) ---- */
+    /* ---- Image handling (Ctrl+V paste / resize) ---- */
     const imgPreviewWrap = document.getElementById("imgPreviewWrap");
     const imgPreview = document.getElementById("imgPreview");
     const imgMeta = document.getElementById("imgMeta");
     const imgStatus = document.getElementById("imgStatus");
-    const uploadImgInput = document.getElementById("uploadImgInput");
     let currentImageBlob = null;
 
     function setImgStatus(msg, isErr) { imgStatus.textContent = msg; imgStatus.style.color = isErr ? "#f87171" : ""; }
@@ -755,23 +956,14 @@
         imgPreviewWrap.classList.add("show");
         imgMeta.textContent = "Resized to 450x450 (" + Math.round(resized.size / 1024) + " KB PNG). Not saved until you press a save button.";
         setImgStatus("Image ready. 450x450 PNG.");
+        // The portrait is one of the two save requirements, so re-check the buttons.
+        syncSaveButtons();
       } catch (e) { setImgStatus("Image error: " + e.message, true); }
     }
 
-    document.getElementById("pasteImgBtn").onclick = async () => {
-      try {
-        if (!navigator.clipboard || !navigator.clipboard.read) { setImgStatus("Clipboard read not available — use Upload instead.", true); return; }
-        const items = await navigator.clipboard.read();
-        for (const it of items) { const type = it.types.find(t => t.startsWith("image/")); if (type) { const blob = await it.getType(type); await setImageBlob(blob); return; } }
-        setImgStatus("No image found in clipboard.", true);
-      } catch (e) { setImgStatus("Paste failed: " + e.message, true); }
-    };
-
-    document.getElementById("uploadImgBtn").onclick = () => uploadImgInput.click();
-    uploadImgInput.onchange = () => { const f = uploadImgInput.files && uploadImgInput.files[0]; if (f) setImageBlob(f); uploadImgInput.value = ""; };
-
-    document.getElementById("clearImgBtn").onclick = () => { currentImageBlob = null; imgPreview.removeAttribute("src"); imgPreviewWrap.classList.remove("show"); imgMeta.textContent = ""; setImgStatus("Image cleared."); };
-
+    // The paste/upload/clear buttons were removed: Ctrl+V (or right-click > Paste
+    // after copying the Perchance image) is the only way in, and a save or the
+    // Clear button resets the image.
     window.addEventListener("paste", (e) => {
       const items = e.clipboardData && e.clipboardData.items; if (!items) return;
       for (const it of items) { if (it.type && it.type.startsWith("image/")) { const f = it.getAsFile(); if (f) { e.preventDefault(); setImageBlob(f); return; } } }
@@ -779,6 +971,7 @@
 
     /* ---- Init ---- */
     (async function init() {
+      syncSaveButtons();
       await Promise.all([loadPersonas(), loadTemplates()]);
       await loadServers();
       const savedName = (() => { try { return localStorage.getItem("personaMakerName") || ""; } catch (e) { return ""; } })();
