@@ -281,7 +281,7 @@
             </div>
 
             <div id="imgStatus" class="hint text-xs text-slate-500">
-              Copy an image from Perchance and press Ctrl+V here — it is resized to 450&times;450 automatically. The portrait is required: the save buttons stay disabled until this image and the Persona Name below are both set.
+              Copy an image from Perchance and press Ctrl+V here â€” it is resized to 450&times;450 automatically. The portrait is required: the save buttons stay disabled until this image and the Persona Name below are both set.
             </div>
           </div>
 
@@ -483,7 +483,7 @@
       }
       const saved = (() => { try { return JSON.parse(localStorage.getItem("personaMakerLlm") || "{}"); } catch (e) { return {}; } })();
       serverSel.innerHTML = "";
-      LLM_SERVERS.forEach(s => { const o = document.createElement("option"); o.value = s.url; o.textContent = s.name + " → " + s.url; serverSel.appendChild(o); });
+      LLM_SERVERS.forEach(s => { const o = document.createElement("option"); o.value = s.url; o.textContent = s.name + " â†’ " + s.url; serverSel.appendChild(o); });
       const prefer = saved.server || (LLM_SERVERS.find(s => /ollama/i.test(s.name)) || {}).url || (data && data.default_server) || LLM_SERVERS[0].url;
       serverSel.value = prefer;
       serverSel.onchange = () => { saveLlm(); loadModels(); };
@@ -678,9 +678,9 @@
       const labelAt = text.toLowerCase().lastIndexOf("prompt:");
       if (labelAt >= 0) {
         const after = text.slice(labelAt + "prompt:".length).trim();
-        if (after.replace(/[\s*_`"'\-–—]/g, "").length > 20) text = after;
+        if (after.replace(/[\s*_`"'\-â€“â€”]/g, "").length > 20) text = after;
       }
-      const stripMarks = (line) => line.replace(/^[#>•\s]+/, "").replace(/[*`]/g, "").replace(/\s+/g, " ").trim();
+      const stripMarks = (line) => line.replace(/^[#>â€¢\s]+/, "").replace(/[*`]/g, "").replace(/\s+/g, " ").trim();
       const chatter = /^(here('|\u2019)?s\b|here is\b|there you go\b|sure\b|certainly\b|of course\b|absolutely\b|below is\b|this is\b|i('|\u2019)?ve\b|i have\b|using (the|your|this)\b|based on\b|as requested\b)/i;
       const kept = [];
       for (const line of text.split("\n").map(stripMarks).filter(Boolean)) {
@@ -692,7 +692,7 @@
         // keep whatever follows the first colon.
         const colon = text.search(/:\s/);
         const tail = colon >= 0 ? text.slice(colon + 1).trim() : "";
-        if (tail.replace(/[\s*_`"'\-–—]/g, "").length > 20) kept.push(stripMarks(tail));
+        if (tail.replace(/[\s*_`"'\-â€“â€”]/g, "").length > 20) kept.push(stripMarks(tail));
       }
       let prompt = kept.join(" ").replace(/\s+/g, " ").trim();
       prompt = prompt.replace(/^["'\u201c\u201d\u2018\u2019\s]+/, "").replace(/["'\u201c\u201d\u2018\u2019\s]+$/, "");

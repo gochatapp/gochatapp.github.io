@@ -98,44 +98,19 @@ document.getElementById("sidebar")?.addEventListener("click", (e) => {
   if (e.target.closest("button") && window.innerWidth <= 860) setNav(false);
 });
 
-// Read the store straight from the public gist (static/Pages mode).
-// The CDN raw endpoint is asked first: api.github.com only allows 60 anonymous
-// requests an hour per IP, so a handful of visitors was enough to turn the
-// browse page into "HTTP 403 loading the store record" while nothing was
-// actually wrong. gist.githubusercontent.com is CDN cached, has no quota and
-// sends Access-Control-Allow-Origin: *.
-// The REST API stays as the fallback because it can explain a failure the raw
-// endpoint can only report as a bare 404 (missing/renamed store file).
-async function loadStaticStore() {
-  const rawUrl = `https://gist.githubusercontent.com/${currentStoreOwner}/${storeGistId}/raw/${storeDbFileName}`;
-  let rawError = "";
-  try {
-    const rawResponse = await fetch(rawUrl, { cache: "no-store" });
-    if (rawResponse.ok) return await parseStoreResponse(rawResponse, storeDbFileName);
-    rawError = "HTTP " + rawResponse.status;
-  } catch (e) {
-    rawError = e.message;
-  }
-  const gistResponse = await fetch(`https://api.github.com/gists/${storeGistId}`, { cache: "no-store" });
-  if (!gistResponse.ok) {
-    throw new Error(
-      "HTTP " + gistResponse.status + " loading the store record" +
-      (rawError ? " (raw file: " + rawError + ")" : "")
-    );
-  }
-  const gist = await gistResponse.json();
-  const file = gist.files && gist.files[storeDbFileName];
-  if (!file || !file.raw_url) throw new Error("The store record does not contain " + storeDbFileName);
-  const storeResponse = await fetch(file.raw_url, { cache: "no-store" });
-  if (!storeResponse.ok) throw new Error("HTTP " + storeResponse.status + " loading " + storeDbFileName);
-  return await parseStoreResponse(storeResponse, storeDbFileName);
-}
-
 async function load() {
   try {
     if (staticBrowser) {
       document.body.classList.add("static-browser");
-      DATA = await loadStaticStore();
+      const gistResponse = await fetch(`https://api.github.com/gists/${storeGistId}`, { cache: "no-store" });
+      if (!gistResponse.ok) throw new Error("HTTP " + gistResponse.status + " loading the store record");
+      const gist = await gistResponse.json();
+      const dbFileName = gist.files?.[storeDbFileName]?.raw_url ? storeDbFileName : null;
+      if (!dbFileName) throw new Error("The store record does not contain " + storeDbFileName);
+      const databaseUrl = gist.files[dbFileName].raw_url;
+      const storeResponse = await fetch(databaseUrl, { cache: "no-store" });
+      if (!storeResponse.ok) throw new Error("HTTP " + storeResponse.status + " loading " + dbFileName);
+      DATA = await parseStoreResponse(storeResponse, dbFileName);
     } else {
       const res = await fetch("/api/store", { cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status + " loading /api/store");
@@ -143,8 +118,7 @@ async function load() {
     }
   } catch (e) {
     grid.textContent = staticBrowser
-      ? "Could not load store data: " + e.message +
-        ". Check your connection and reload the page; the store is read from a public GitHub Gist."
+      ? "Could not load store data: " + e.message + ". Check that GitHub Gist is reachable and allows browser requests."
       : "Could not load store data: " + e.message +
         ". Ensure the backend is running and /api/store is accessible.";
     return;
