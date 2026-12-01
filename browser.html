@@ -8,7 +8,9 @@
 <script src="https://cdn.tailwindcss.com"></script>
 <!-- FontAwesome for icons -->
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
-<link rel="stylesheet" href="/static/styles.css?v=11" />
+<!-- Relative, not "/static/...": GitHub Pages serves this repo root, there is no
+     /static/ directory, so an absolute path 404s and the page renders unstyled. -->
+<link rel="stylesheet" href="styles.css?v=12" />
 <style>
   /* Custom scrollbar */
   ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -321,7 +323,7 @@
           <p class="text-xs text-slate-400 hidden sm:block">Explore Roles, Stories & Personas</p>
         </div>
       </div>
-      <a href="/" class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 rounded-lg transition-all">
+      <a href="index.html" class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 rounded-lg transition-all">
         <i class="fa-solid fa-arrow-left"></i> Home
       </a>
     </div>
@@ -427,6 +429,7 @@
   </template>
 
   <!-- External Script -->
-  <script src="/static/app.js?v=22"></script>
+  <!-- Same reason as the stylesheet above: this must stay a relative path. -->
+  <script src="app.js?v=23"></script>
 </body>
 </html>
